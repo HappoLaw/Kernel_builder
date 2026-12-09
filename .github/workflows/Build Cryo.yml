@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
      inputs:
       kernel_variant:
-        description: "Varian kernel yang dibuild (ksu/noksu x gki/clo; *-all = GKI dan CLO; all = semuanya)"
+        description: "Kernel variant to build (ksu/noksu x gki/clo; *-all = GKI and CLO; all = everything)"
         type: choice
         options:
           - all
@@ -32,7 +32,7 @@ on:
           - noksu-all
         default: "all"
       ksu_manager:
-        description: "Root manager untuk varian KSU"
+        description: "Root manager for the KSU variant"
         type: choice
         options:
           - BakaSU 
@@ -42,18 +42,18 @@ on:
           - KernelSU-Official
         default: "BakaSU"
       ksu_ref:
-        description: "Opsional: branch/tag manager (kosong = bawaan tiap manager)"
+        description: "Optional: manager branch/tag (empty = manager default)"
         required: false
         default:  ""
       toolchain_type:
-        description: "Pilih jenis Toolchain"
+        description: "Select the toolchain type"
         type: choice
         options:
           - android-tools
           - custom-tools
         default: android-tools       
       customClangRepo:
-        description: "Repo clang (HANYA DIPAKAI JIKA memilih 'custom-tools' di atas)"
+        description: "Clang repository (ONLY USED when 'custom-tools' is selected above)"
         type: choice
         options:
           - greenforce-project/greenforce_clang
@@ -62,7 +62,7 @@ on:
           - XSans0/WeebX-Clang
         default: greenforce-project/greenforce_clang
       customClangTag:
-        description: "Tag release (opsional; kosong = latest. ZyCromerZ kosong = 14.0.6-20261022-release. Diabaikan untuk antman & WeebX)"
+        description: "Release tag (optional; empty = latest. For ZyCromerZ, empty uses 14.0.6-20261022-release. Ignored for antman & WeebX)"
         type: string
         required: false
         default: ""
@@ -77,14 +77,14 @@ on:
         type: boolean
         default: true
       kernelSpoofVersion:
-        description: "Spoof versi kernel di uname -r (format: X.Y atau X.Y.Z, kosong = nonaktif)"
+        description: "Spoof the kernel version in uname -r (format: X.Y or X.Y.Z; empty = disabled)"
         required: false
         type: string
         default: ""
                                   
 jobs:
   build-kernels:
-    name: " Build Kernel ${{ matrix.base == 'gki' && 'GKI' || 'CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }} kernel"
+    name: "❄️ Build Kernel ${{ matrix.base == 'gki' && 'GKI' || 'CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }} kernel"
     runs-on: ubuntu-26.04
     timeout-minutes: 300
     strategy:
