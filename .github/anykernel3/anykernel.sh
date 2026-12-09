@@ -4,7 +4,7 @@
 ### AnyKernel setup
 # global properties
 properties() { '
-kernel.string=by dyatz685 @ github
+kernel.string=by HappoLaw @ github
 do.devicecheck=1
 do.modules=0
 do.systemless=0
@@ -33,19 +33,19 @@ no_magisk_check=1
 . tools/ak3-core.sh
 
 ########################################################################
-# [1] PENGATURAN
+# [1] SETTINGS
 ########################################################################
 DEFAULT_KERNEL_TYPE="gki"    # gki | clo
 DEFAULT_KSU_TYPE="ksu"       # ksu | noksu
-INPUT_WAIT=30                # total detik menunggu tombol
-DEBOUNCE=0.4                 # detik "hening" setelah memilih (anti tekan ganda)
-# Jika busybox/toybox tidak mendukung timeout pecahan, pakai 1 detik utuh
+INPUT_WAIT=30                # total seconds waiting for button press
+DEBOUNCE=0.4                 # seconds of silence after selection (anti-double-press)
+#  If busybox/toybox does not support fractional timeout, use 1 full second
 if command -v timeout >/dev/null 2>&1 && ! timeout 0.1 true 2>/dev/null; then
   DEBOUNCE=1
 fi
 
 ########################################################################
-# [2] TAMPILAN (gaya kotak, senada dengan banner Cryo)
+# [2] DISPLAY (box style)
 ########################################################################
 BOX_LINE="-----------------------------------------------------"
 
@@ -53,9 +53,9 @@ box_line() { ui_print "+${BOX_LINE}+"; }
 box_top() { box_line; }
 box_mid() { box_line; }
 box_bot() { box_line; }
-box_row() { ui_print "$(printf '| %-51.51s |' "$1")"; }   # teks: ASCII saja, >51 char dipotong
+box_row() { ui_print "$(printf '| %-51.51s |' "$1")"; }   # text: ASCII only, >51 chars truncated
 
-# Label tampilan untuk nilai pilihan
+# Display label for option values
 label_of() {
   case "$1" in
     gki) echo "GKI" ;;
@@ -67,23 +67,23 @@ label_of() {
 }
 
 ########################################################################
-# [3] DETEKSI LINGKUNGAN & PILIHAN OTOMATIS
+# [3] ENVIRONMENT DETECTION & AUTO SELECTION
 ########################################################################
-# Berjalan dari aplikasi Android (bukan recovery)?
+# Running from Android app (not recovery)?
 is_android_app() {
   [ "$BOOTMODE" = "true" ] && return 0
   command -v getprop >/dev/null 2>&1 && [ "$(getprop init.svc.zygote 2>/dev/null)" = "running" ] && return 0
   return 1
 }
 
-# Tombol aktif di recovery DAN aplikasi Android (selama tool tersedia)
+# Hardware keys active in recovery AND Android app (if tools are available)
 can_use_keys() {
   command -v getevent >/dev/null 2>&1 || return 1
   command -v timeout >/dev/null 2>&1 || return 1
   return 0
 }
 
-# Baca nilai dari cryo.conf (format: kernel=gki / ksu=noksu)
+# Read value from cryo.conf (format: kernel=gki / ksu=noksu)
 read_conf() {
   for f in "$AKHOME/cryo.conf" /data/local/tmp/cryo.conf /sdcard/cryo.conf /data/media/0/cryo.conf; do
     [ -f "$f" ] || continue
@@ -93,8 +93,8 @@ read_conf() {
   return 1
 }
 
-# Pilihan tanpa interaksi.
-# Prioritas: variabel env (CRYO_KERNEL / CRYO_KSU) > nama zip > cryo.conf
+# Non-interactive selection.
+# Priority: env vars (TOPAZ_KERNEL / TOPAZ_KSU) > zip filename > cryo.conf
 pre_kernel=""
 pre_ksu=""
 zipname=${ZIPFILE##*/}
@@ -120,9 +120,9 @@ fi
 [ -z "$v" ] && v="$(read_conf ksu)"
 case "$v" in ksu|noksu) pre_ksu="$v" ;; esac
 
-# Image yang benar-benar ada di paket. Format nama: Image.<gki|clo>.<ksu|noksu>
-#   mis. Image.gki.noksu, Image.gki.ksu, Image.clo.noksu, Image.clo.ksu
-# Menu hanya menawarkan opsi yang tersedia; bila tinggal satu, dipilih otomatis.
+# Images actually present in the package. Name format: Image.<gki|clo>.<ksu|noksu>
+#   e.g. Image.gki.noksu, Image.gki.ksu, Image.clo.noksu, Image.clo.ksu
+# Menu only offers available options; if only one remains, it is selected automatically.
 AVAIL=""
 for k in gki clo; do
   for s in ksu noksu; do
@@ -130,11 +130,11 @@ for k in gki clo; do
   done
 done
 AVAIL="${AVAIL# }"
-[ -n "$AVAIL" ] || abort "Tidak ada file Image.<gki|clo>.<ksu|noksu> di paket ini | No kernel image found in this package."
+[ -n "$AVAIL" ] || abort "No kernel image found in this package."
 
-# Daftar nilai tersedia untuk satu dimensi.
-#   avail_values kernel          -> varian kernel yang ada
-#   avail_values ksu [kernel]    -> opsi KSU yang ada (opsional: untuk kernel tertentu)
+# List of available values for one dimension.
+#   avail_values kernel          -> available kernel variants
+#   avail_values ksu [kernel]    -> available KSU options (optional: for a specific kernel)
 avail_values() {
   local av_out av_img av_k av_s av_v
   av_out=""
@@ -152,28 +152,28 @@ avail_values() {
 }
 
 ########################################################################
-# [4] INPUT TOMBOL
+# [4] BUTTON INPUT
 ########################################################################
-# Clear input buffer + anti tekan ganda (debounce adaptif).
-# Menunggu sampai tidak ada event input selama $DEBOUNCE detik. Tekan ganda,
-# pelepasan tombol, dan key-repeat ikut tertelan di sini. Jika user tidak
-# menyentuh apa pun, jedanya hanya sekitar $DEBOUNCE detik (bukan 2 detik).
+# Clear input buffer + anti-double-press (adaptive debounce).
+# Waits until there are no input events for $DEBOUNCE seconds. Double presses,
+# key releases, and key-repeat events are absorbed here. If the user does not
+# touch anything, the pause is only around $DEBOUNCE seconds (not 2 seconds).
 clear_input() {
   local ci ev
   ci=0
   while [ "$ci" -lt 8 ]; do
     ev=$(timeout "$DEBOUNCE" getevent -qlc 1 2>/dev/null)
-    [ -z "$ev" ] && return 0     # hening -> aman lanjut
+    [ -z "$ev" ] && return 0     # quiet -> safe to continue
     ci=$((ci + 1))
   done
-  sleep 0.3 2>/dev/null || sleep 1   # input terus mengalir (perangkat "berisik")
+  sleep 0.3 2>/dev/null || sleep 1   # continuous input stream ("noisy" device)
 }
 
-# Pembaca tombol terpadu.
-# Return: 1 = Vol+, 2 = Vol-, 4 = Power, 3 = timeout (pakai default)
-# Satu aliran getevent dipakai selama seluruh waktu tunggu (tidak ada celah
-# antar-pembacaan, jadi tekanan tombol tidak terlewat). Hanya event DOWN yang
-# dihitung; UP dan REPEAT (tahan tombol) tidak cocok dengan pola.
+# Unified key reader.
+# Return: 1 = Vol+, 2 = Vol-, 4 = Power, 3 = timeout (use default)
+# A single getevent stream is used for the entire wait time (no gaps
+# between reads, so button presses are not missed). Only DOWN events are
+# counted; UP and REPEAT (holding button) do not match the pattern.
 read_key() {
   local input
   input=$(timeout "$INPUT_WAIT" getevent -l 2>/dev/null \
@@ -186,9 +186,9 @@ read_key() {
   return 3
 }
 
-# Menu pilihan generik. Hasil di $sel_result.
-#   $1 judul   $2/$3 teks & nilai Vol+   $4/$5 teks & nilai Vol-
-#   $6 default $7 preset (opsional, melewati menu)
+# Generic selection menu. Result stored in $sel_result.
+#   $1 title   $2/$3 text & value for Vol+   $4/$5 text & value for Vol-
+#   $6 default $7 preset (optional, skips menu)
 select_option() {
   local s_title s_up_txt s_up_val s_dn_txt s_dn_val s_def s_pre mark_up mark_dn rc
   s_title="$1"; s_up_txt="$2"; s_up_val="$3"
@@ -204,7 +204,7 @@ select_option() {
     return 0
   fi
 
-  # Buang sisa input hanya sekali, tepat sebelum menu pertama benar-benar tampil
+  # Flush leftover input only once, right before the first menu is shown
   if [ -z "$input_cleared" ]; then clear_input; input_cleared=1; fi
 
   mark_up=""; mark_dn=""
@@ -234,9 +234,9 @@ select_option() {
   ui_print "  > Dipilih|Selected : $(label_of "$sel_result")"
 }
 
-# Pilih otomatis bila hanya ada satu opsi; abaikan preset yang tidak ada di paket.
-#   $1 daftar nilai tersedia   $2 preset
-# Hasil: sel_result/sel_how diisi (return 0) atau return 1 bila menu diperlukan.
+# Auto-select if only one option exists; ignore presets not present in package.
+#   $1 list of available values   $2 preset
+# Result: sel_result/sel_how set (return 0) or return 1 if menu is needed.
 auto_pick() {
   local ap_vals ap_pre ap_n ap_last ap_x
   ap_vals="$1"; ap_pre="$2"; ap_n=0; ap_last=""
@@ -255,18 +255,18 @@ auto_pick() {
   return 1
 }
 
-# Pemilihan jenis kernel
+# Kernel type selection
 choose_kernel_type() {
   local ck_vals ck_pre
   ck_vals="$(avail_values kernel)"
   auto_pick "$ck_vals" "$pre_kernel" && return 0
   ck_pre="$pre_kernel"
   case " $ck_vals " in *" $ck_pre "*) ;; *) ck_pre="" ;; esac
-  select_option "Pilih Varian Cryo | Choose Cryo Variant" "GKI" "gki" "CLO" "clo" \
+  select_option "Choose Topaz Variant" "GKI" "gki" "CLO" "clo" \
     "$DEFAULT_KERNEL_TYPE" "$ck_pre"
 }
 
-# Pemilihan dukungan KSU (hanya yang tersedia untuk kernel terpilih)
+# KSU support selection (only options available for selected kernel)
 choose_ksu() {
   local cs_vals cs_pre
   cs_vals="$(avail_values ksu "$1")"
@@ -278,7 +278,7 @@ choose_ksu() {
 }
 
 ########################################################################
-# [5] PROSES PEMILIHAN
+# [5] SELECTION PROCESS
 ########################################################################
 ui_print " "
 if is_android_app; then env_name="Android"; else env_name="Recovery"; fi
@@ -289,7 +289,7 @@ ui_print "Image tersedia : $AVAIL"
 choose_kernel_type
 kernel_type="$sel_result"; kernel_how="$sel_how"
 
-# Jeda antar menu kini ditangani debounce di clear_input (di akhir select_option)
+# Delay between menus is now handled by debounce in clear_input (at end of select_option)
 
 choose_ksu "$kernel_type"
 ksu_type="$sel_result"; ksu_how="$sel_how"
