@@ -9,7 +9,7 @@
 GitHub Actions pipelines that build, patch and package **Topaz Kernel**.
 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENCE)
-[![Built with GitHub Actions](https://img.shields.io/badge/built%20with-GitHub%20Actions-2088FF.svg)](https://github.com/Codename-riho/Kernel_builder/actions)
+[![Built with GitHub Actions](https://img.shields.io/badge/built%20with-GitHub%20Actions-2088FF.svg)](https://github.com/HappoLaw/Kernel_builder/actions)
 
 🇬🇧 English · [🇮🇩 Bahasa Indonesia](README.id.md)
 
