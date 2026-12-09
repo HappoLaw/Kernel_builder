@@ -83,7 +83,7 @@ can_use_keys() {
   return 0
 }
 
-# Read value from cryo.conf (format: kernel=gki / ksu=noksu)
+# Read value from topaz.conf (format: kernel=gki / ksu=noksu)
 read_conf() {
   for f in "$AKHOME/cryo.conf" /data/local/tmp/cryo.conf /sdcard/cryo.conf /data/media/0/cryo.conf; do
     [ -f "$f" ] || continue
@@ -94,7 +94,7 @@ read_conf() {
 }
 
 # Non-interactive selection.
-# Priority: env vars (TOPAZ_KERNEL / TOPAZ_KSU) > zip filename > cryo.conf
+# Priority: env vars (TOPAZ_KERNEL / TOPAZ_KSU) > zip filename > topaz.conf
 pre_kernel=""
 pre_ksu=""
 zipname=${ZIPFILE##*/}
