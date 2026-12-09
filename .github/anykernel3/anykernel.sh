@@ -85,7 +85,7 @@ can_use_keys() {
 
 # Read value from topaz.conf (format: kernel=gki / ksu=noksu)
 read_conf() {
-  for f in "$AKHOME/cryo.conf" /data/local/tmp/cryo.conf /sdcard/cryo.conf /data/media/0/cryo.conf; do
+  for f in "$AKHOME/topaz.conf" /data/local/tmp/topaz.conf /sdcard/topaz.conf /data/media/0/topaz.conf; do
     [ -f "$f" ] || continue
     v=$(sed -n "s/^$1=//p" "$f" 2>/dev/null | head -n 1 | tr -d ' \r' | tr 'A-Z' 'a-z')
     if [ -n "$v" ]; then echo "$v"; return 0; fi
@@ -100,7 +100,7 @@ pre_ksu=""
 zipname=${ZIPFILE##*/}
 zipname=$(printf '%s' "$zipname" | tr 'A-Z' 'a-z')
 
-v=$(printf '%s' "${CRYO_KERNEL:-}" | tr 'A-Z' 'a-z')
+v=$(printf '%s' "${TOPAZ_KERNEL:-}" | tr 'A-Z' 'a-z')
 if [ -z "$v" ]; then
   case "$zipname" in
     *[-_.]clo[-_.]*) v="clo" ;;
@@ -110,7 +110,7 @@ fi
 [ -z "$v" ] && v="$(read_conf kernel)"
 case "$v" in gki|clo) pre_kernel="$v" ;; esac
 
-v=$(printf '%s' "${CRYO_KSU:-}" | tr 'A-Z' 'a-z')
+v=$(printf '%s' "${TOPAZ_KSU:-}" | tr 'A-Z' 'a-z')
 if [ -z "$v" ]; then
   case "$zipname" in
     *[-_.]noksu[-_.]*|*[-_.]vanilla[-_.]*) v="noksu" ;;
