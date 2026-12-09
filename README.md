@@ -2,11 +2,11 @@
 
 <img src="https://raw.githubusercontent.com/Codename-riho/Kernel_builder/Builders/assets/cryo-kernel.jpg" alt="Cryo Kernel - Reborn from a Dark Destiny" width="100%">
 
-# ❄️ Cryo Kernel Builder
+# ❄️ Topaz Kernel Builder Fork
 
 **Reborn from a Dark Destiny**
 
-GitHub Actions pipelines that build, patch and package **Cryo Kernel**.
+GitHub Actions pipelines that build, patch and package **Topaz Kernel**.
 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENCE)
 [![Built with GitHub Actions](https://img.shields.io/badge/built%20with-GitHub%20Actions-2088FF.svg)](https://github.com/Codename-riho/Kernel_builder/actions)
@@ -19,14 +19,14 @@ GitHub Actions pipelines that build, patch and package **Cryo Kernel**.
 
 ## 📖 About
 
-Kernel_builder is the build system behind **Cryo Kernel**. Everything runs on GitHub Actions: no local toolchain is needed. Pick a workflow, run it, and download a flashable **AnyKernel3** zip from the run artifacts.
+Kernel_builder is the build system behind **Topaz Kernel**. Everything runs on GitHub Actions: no local toolchain is needed. Pick a workflow, run it, and download a flashable **AnyKernel3** zip from the run artifacts.
 
 ## ✨ Features
 
 - **GKI / CLO build matrix**, each with **KernelSU (KSU)** or **No-KSU** variants
 - **KernelSU-Next** with a custom **multi-manager patch** (see below)
 - **SUSFS** integration through susfs4ksu
-- **AnyKernel3** packaging with a Cryo installer banner
+- **AnyKernel3** packaging with a Topaz installer banner
 - Toolchain based on `android-tools` (`build/build.sh`)
 
 ## ⚙️ Workflows
