@@ -2504,7 +2504,7 @@ jobs:
           PAHOLE_FLAGS="--btf_gen_floats --skip_encoding_btf_enum64"
           make ARCH=arm64 LLVM=1 $HOST PAHOLE_FLAGS="$PAHOLE_FLAGS" O=out -j"$(nproc --all)" Image 2>&1 | tee "$WORK_DIR/build_full.log"
                                   
-      - name: "🚨 Kumpulkan Log Error (Jika Gagal)"
+      - name: "🚨 Collect Error Logs (On Failure)"
         if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -2517,7 +2517,7 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
-      - name: "📤 Upload hasil cek konfigurasi"
+      - name: "📤 Upload configuration check results"
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -2591,7 +2591,7 @@ jobs:
         with:
           path: ./artifacts/
 
-      - name: "🧩 Ringkasan konfigurasi kernel"
+      - name: "🧩 Kernel configuration summary"
         if: needs.build-kernels.result == 'success'
         id: summary
         run: |
@@ -2677,7 +2677,7 @@ jobs:
           echo "info_file=$INFO_FILE" >> "$GITHUB_OUTPUT"
           echo "date_wib=$DATE_WIB" >> "$GITHUB_OUTPUT"
 
-      - name: "📤 Upload info konfigurasi (single file)"
+      - name: "📤 Upload configuration information (single file)"
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
@@ -2831,7 +2831,7 @@ jobs:
               --data-urlencode "parse_mode=HTML" \
               --data-urlencode 'link_preview_options={"is_disabled":true}' \
               --data-urlencode "text=${text}")
-            if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (teks)"; return 0; fi
+            if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram Sent (text)"; return 0; fi
             echo "::warning::Telegram menolak pesan: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null)"; return 1
           }
 
@@ -2898,10 +2898,10 @@ jobs:
           • Local Version: <code>KernelTopaz-GKI-${DATE}</code>, <code>KernekTopaz-CLO-${DATE}</code>
           • Build Tools: <code>${BUILD_TOOLS}</code>
 
-          🕐 <b>Build Date:</b> $(TZ=Asia/Jakarta date '+%Y-%m-%d %H:%M:%S WIB')
+          🕐 <b>Build Date:</b> $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M:%S')
           📦 <b>Package:</b> <code>${ZIP_NAME}</code>
 
-          🔗 <a href=\"${RUN_URL}\">Download (halaman run)</a>"
+          🔗 <a href=\"${RUN_URL}\">Download</a>"
           else
             
           # ───── GAGAL ─────
@@ -2947,7 +2947,7 @@ jobs:
 
           💥 <b>Gagal di:</b>
           ${FAILED}
-          🕐 <b>Build Date:</b> $(TZ=Asia/Jakarta date '+%Y-%m-%d %H:%M:%S WIB')
+          🕐 <b>Build Date:</b> $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M:%S')
           🔍 Cek <a href=\"${RUN_URL}\">workflow logs</a> (artifact <code>error-logs-*</code> berisi build_full.log)"
           fi
 
