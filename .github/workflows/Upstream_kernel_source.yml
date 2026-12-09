@@ -4,22 +4,22 @@ on:
   workflow_dispatch:
     inputs:
       source_repo:
-        description: "URL repo upstream (contoh: https://android.googlesource.com/kernel/common)"
+        description: "Upstream repository URL (e.g.: https://android.googlesource.com/kernel/common)"
         required: false
         type: string
         default: "https://android.googlesource.com/kernel/common"
       source_branch:
-        description: "Branch upstream (contoh: android13-5.15-lts)"
+        description: "Upstream branch (e.g.: android13-5.15-lts)"
         required: false
         type: string
         default: "android13-5.15-lts"
       target_branch:
-        description: "Branch target di repo ini"
+        description: "Target branch in this repository"
         required: false
         type: string
         default: "android13-5.15-lts"
       sync_mode:
-        description: "merge = gabung upstream, riwayat & commit kustom Anda tetap | mirror = samakan dengan upstream (shallow, force push) | fresh = salin SELURUH riwayat upstream (force push, bertahap)"
+        description: "merge = merge upstream while keeping your history and custom commits | mirror = make the target match upstream (shallow, force push) | fresh = copy the ENTIRE upstream history (force push, in batches)"
         required: true
         type: choice
         default: "merge"
@@ -28,7 +28,7 @@ on:
           - "mirror"
           - "fresh"
       conflict_strategy:
-        description: "Khusus mode merge bila ada konflik: abort = berhenti | ours = menangkan kode Anda | theirs = menangkan upstream"
+        description: "For merge mode conflicts only: abort = stop | ours = keep your code | theirs = keep upstream changes"
         required: true
         type: choice
         default: "abort"
@@ -37,7 +37,7 @@ on:
           - "ours"
           - "theirs"
       confirm_destructive_sync:
-        description: "Wajib aktif untuk mode mirror/fresh karena riwayat branch target akan diganti"
+        description: "Must be enabled for mirror/fresh modes because the target branch history will be replaced"
         required: true
         type: boolean
         default: false
@@ -63,7 +63,7 @@ jobs:
       CONFIRM_DESTRUCTIVE_SYNC: ${{ inputs.confirm_destructive_sync || false }}
       PUSH_TOKEN: ${{ github.token }}
     steps:
-      - name: "🧹 Bebaskan ruang disk (untuk kernel besar)"
+      - name: "🧹 Free Up Disk Space (for Large Kernels)"
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY"
           sudo docker image prune --all --force
@@ -78,7 +78,7 @@ jobs:
           echo "vm.swappiness=85" | sudo tee -a /etc/sysctl.conf
           sudo sysctl -p
 
-      - name: "🔄 Sinkronisasi upstream (${{ inputs.sync_mode || 'merge' }})"
+      - name: "🔄 Sync Upstream (${{ inputs.sync_mode || 'merge' }})"
         run: |
           set -euo pipefail
           die() { echo "::error::$*"; exit 1; }
