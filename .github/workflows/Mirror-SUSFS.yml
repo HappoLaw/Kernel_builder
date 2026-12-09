@@ -13,16 +13,16 @@ jobs:
   mirror-susfs:
     runs-on: ubuntu-26.04
     permissions:
-      contents: write # Wajib agar Actions bisa melakukan push ke repo Anda
+      contents: write # Required so Actions can push to your repository
     
     steps:
-      - name: "📥 Clone Branch dari GitLab"
+      - name: "📥 Clone Branch from GitLab"
         run: |
           echo "Mengunduh branch gki-android13-5.15 dari GitLab..."
-          # Menggunakan --single-branch agar lebih cepat dan tidak membebani server
+          # Using --single-branch to make cloning faster and reduce server load
           git clone -b gki-android13-5.15 --single-branch https://gitlab.com/simonpunk/susfs4ksu.git /tmp/susfs4ksu
           
-      - name: "📤 Push ke Repositori GitHub Ini"
+      - name: "📤 Push to This GitHub Repository"
         working-directory: /tmp/susfs4ksu
         run: |
           echo "Menyiapkan autentikasi push..."
