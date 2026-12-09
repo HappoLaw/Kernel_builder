@@ -52,7 +52,7 @@ The patch inventory, upstream references, build usage, and maintenance notes are
 
 ## 🧩 Multi-manager support (KernelSU-Next)
 
-Cryo Kernel ships a patch that lets the kernel trust more than one KernelSU manager signature, including **spoofed** manager builds that use a random package name.
+Topaz Kernel ships a patch that lets the kernel trust more than one KernelSU manager signature, including **spoofed** manager builds that use a random package name.
 
 - Several signatures are trusted, but **at most 1 managers are active at the same time**.
 - Only real app UIDs (10000-19999) can become managers.
