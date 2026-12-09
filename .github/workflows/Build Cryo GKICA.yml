@@ -1,4 +1,4 @@
-name: "Build Cryo Kernel GKICA (GKI + CLO merged source)"
+name: "Build Topaz Kernel GKICA (GKI + CLO merged source)"
 
 env:
   OUT_DIR: "out"
@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
      inputs:
       kernel_variant:
-        description: "Varian kernel GKICA yang dibuild (ksu / noksu / all = keduanya)"
+        description: "Kernel variant to build (ksu/noksu x gki/clo; *-all = GKI and CLO; all = everything)"
         type: choice
         options:
           - all
@@ -26,7 +26,7 @@ on:
           - noksu
         default: "all"
       ksu_manager:
-        description: "Root manager untuk varian KSU"
+        description: "Root manager for the KSU variant"
         type: choice
         options:
           - BakaSU 
@@ -38,18 +38,18 @@ on:
           - KernelSU-Official
         default: "BakaSU"
       ksu_ref:
-        description: "Opsional: branch/tag manager (kosong = bawaan tiap manager)"
+        description: "Optional: manager branch/tag (empty = manager default)"
         required: false
         default:  ""
       toolchain_type:
-        description: "Pilih jenis Toolchain"
+        description: "Select the toolchain type"
         type: choice
         options:
           - android-tools
           - custom-tools
         default: android-tools       
       customClangRepo:
-        description: "Repo clang (HANYA DIPAKAI JIKA memilih 'custom-tools' di atas)"
+        description: "Clang repository (ONLY USED when 'custom-tools' is selected above)"
         type: choice
         options:
           - greenforce-project/greenforce_clang
@@ -58,7 +58,7 @@ on:
           - XSans0/WeebX-Clang
         default: greenforce-project/greenforce_clang
       customClangTag:
-        description: "Tag release (opsional; kosong = latest. ZyCromerZ kosong = 14.0.6-20261022-release. Diabaikan untuk antman & WeebX)"
+        description: "Release tag (optional; empty = latest. For ZyCromerZ, empty uses 14.0.6-20261022-release. Ignored for antman & WeebX)"
         type: string
         required: false
         default: ""
@@ -73,14 +73,14 @@ on:
         type: boolean
         default: true
       kernelSpoofVersion:
-        description: "Spoof versi kernel di uname -r (format: X.Y atau X.Y.Z, kosong = nonaktif)"
+        description: "Spoof the kernel version in uname -r (format: X.Y or X.Y.Z; empty = disabled)"
         required: false
         type: string
         default: ""
                                   
 jobs:
   build-kernels:
-    name: "❄️ Build Cryo GKICA${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }} kernel"
+    name: "❄️ Build Topaz GKICA${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }} kernel"
     runs-on: ubuntu-26.04
     timeout-minutes: 300
     strategy:
@@ -98,7 +98,7 @@ jobs:
       KERNEL_REPO: https://github.com/Codename-riho/Kernel_builder.git
       KERNEL_BRANCH: GKICA
       DEFCONFIG_NAME: gki_defconfig
-      LOCAL_VERSION: -Cryo-GKICA
+      LOCAL_VERSION: -KernelTopaz-GKICA
       OUTPUT_NAME: Image.${{ matrix.base }}.${{ matrix.ksu }}
       WORK_DIR: ${{ github.workspace }}
       
@@ -2493,7 +2493,7 @@ jobs:
           PAHOLE_FLAGS="--btf_gen_floats --skip_encoding_btf_enum64"
           make ARCH=arm64 LLVM=1 $HOST PAHOLE_FLAGS="$PAHOLE_FLAGS" O=out -j"$(nproc --all)" Image 2>&1 | tee "$WORK_DIR/build_full.log"
                                   
-      - name: "🚨 Kumpulkan Log Error (Jika Gagal)"
+      - name: "🚨 Collect Error Logs (On Failure)"
         if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -2506,7 +2506,7 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
-      - name: "📤 Upload hasil cek konfigurasi"
+      - name: "📤 Upload configuration check results"
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -2580,7 +2580,7 @@ jobs:
         with:
           path: ./artifacts/
 
-      - name: "🧩 Ringkasan konfigurasi kernel"
+      - name: "🧩 Kernel configuration summary"
         if: needs.build-kernels.result == 'success'
         id: summary
         run: |
@@ -2666,7 +2666,7 @@ jobs:
           echo "info_file=$INFO_FILE" >> "$GITHUB_OUTPUT"
           echo "date_wib=$DATE_WIB" >> "$GITHUB_OUTPUT"
 
-      - name: "📤 Upload info konfigurasi (single file)"
+      - name: "📤 Upload configuration information (single file)"
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
@@ -2715,13 +2715,13 @@ jobs:
           |                           ##                        |
           |                           ""                        |
           |                                                     |
-          |                C R Y O   K E R N E L                |
+          |                T O P A Z  K E R N E L               |
           |   -----*  Forged in the cold of Snezhnaya  *-----   |
-          |                    by Dyatzhya                    |
-          |                                                     |
+          |                    by KernelTopaz                   |
+          |                       F O R K                       |
           +--------------------- * - + - * ---------------------+
           |                                                     |
-          |  * CRYO AUTHORITY ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ |
+          |  * Topaz AUTHORITY ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~|
           |   • Full LTO + Tick Rate 250 HZ                     |
           |   • Extra TCP Congestion With BBR v3 Support        |
           |   • Seasoned Stock Kernel                           |
@@ -2748,12 +2748,12 @@ jobs:
           |               Cold. Sharp. Unyielding.              |
           |              Powered by Github Actions              |
           +--------------------- * - + - * ---------------------+
-          Installing Cryo Kernel...
+          Installing Topaz Kernel...
           EOF
           
           # Create ZIP
-          DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
-          ZIP_NAME="CryoKernel_AK3-${DATE_WIB}.zip"
+          DATE_WIB=$(TZ=Europe/Kyiv date +'%Y-%m-%d')
+          ZIP_NAME="TopazKernel_AK3-${DATE_WIB}.zip"
           cd AnyKernel3
           # anykernel.sh aborts unless SHA256SUMS covers the selected image
           sha256sum Image.* > SHA256SUMS
@@ -2769,7 +2769,7 @@ jobs:
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: CryoKernel-AK3-${{ steps.package.outputs.date_wib }}
+          name: TopazKernel-AK3-${{ steps.package.outputs.date_wib }}
           path: ${{ env.ZIP_NAME }}
           archive: false
           retention-days: 30
@@ -2820,7 +2820,7 @@ jobs:
               --data-urlencode "parse_mode=HTML" \
               --data-urlencode 'link_preview_options={"is_disabled":true}' \
               --data-urlencode "text=${text}")
-            if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (teks)"; return 0; fi
+            if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram Sent (text)"; return 0; fi
             echo "::warning::Telegram menolak pesan: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null)"; return 1
           }
 
@@ -2838,7 +2838,7 @@ jobs:
           case "$KERNEL_VARIANT" in
             ksu)   VARIANT_TEXT="KSU (GKICA)" ;;
             noksu) VARIANT_TEXT="NoKSU (GKICA)" ;;
-            *)     VARIANT_TEXT="KSU + NoKSU (GKICA, semua varian)" ;;
+            *)     VARIANT_TEXT="KSU + NoKSU (GKICA, **All variants**)" ;;
           esac
 
           MANAGER=$(printf '%s' "$KSU_MANAGER${KSU_REF:+ @ $KSU_REF}" | esc)
@@ -2880,13 +2880,13 @@ jobs:
           • KSU Manager: <code>${MANAGER}</code>
           • SUSFS: <code>${SUSFS_TEXT}</code>
           • Droidspaces: <code>${DROIDSPACES_TEXT}</code>
-          • Local Version: <code>Cryo-GKICA-${DATE}</code>
+          • Local Version: <code>KernelTopaz-GKICA-${DATE}</code>
           • Build Tools: <code>${BUILD_TOOLS}</code>
 
-          🕐 <b>Build Date:</b> $(TZ=Asia/Jakarta date '+%Y-%m-%d %H:%M:%S WIB')
+          🕐 <b>Build Date:</b> $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M:%S')
           📦 <b>Package:</b> <code>${ZIP_NAME}</code>
 
-          🔗 <a href=\"${RUN_URL}\">Unduh dari Artifacts (halaman run)</a>"
+          🔗 <a href=\"${RUN_URL}\">Download</a>"
           else
             
           # ───── GAGAL ─────
@@ -2932,7 +2932,7 @@ jobs:
 
           💥 <b>Gagal di:</b>
           ${FAILED}
-          🕐 <b>Build Date:</b> $(TZ=Asia/Jakarta date '+%Y-%m-%d %H:%M:%S WIB')
+          🕐 <b>Build Date:</b> $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M:%S')
           🔍 Cek <a href=\"${RUN_URL}\">workflow logs</a> (artifact <code>error-logs-*</code> berisi build_full.log)"
           fi
 
