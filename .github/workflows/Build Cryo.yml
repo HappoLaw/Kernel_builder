@@ -1,4 +1,4 @@
-name: "Build Cryo Kernel (using dynamic injection setup)"  
+name: "Build Topaz Kernel (using dynamic injection setup)"  
   # Dynamic Kernel Build System setup If you find an issue,
   # immediately fix it yourself because the dynamic setup in my branch will be fixed if it is truly successful and running optimally. 
 
@@ -2726,13 +2726,13 @@ jobs:
           |                           ##                        |
           |                           ""                        |
           |                                                     |
-          |                 T O P A Z  K E R N E L                |
+          |                 T O P A Z  K E R N E L              |
           |   -----*  Forged in the cold of Snezhnaya  *-----   |
-          |                    by KernelTopaz                    |
-          |                                                     |
+          |                    by KernelTopaz                   |
+          |                       F O R K                       |
           +--------------------- * - + - * ---------------------+
           |                                                     |
-          |  * CRYO AUTHORITY ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ |
+          |  * Topaz AUTHORITY ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ |
           |   • Full LTO + Tick Rate 250 HZ                     |
           |   • Extra TCP Congestion With BBR v3 Support        |
           |   • Seasoned Stock Kernel                           |
@@ -2901,7 +2901,7 @@ jobs:
           🕐 <b>Build Date:</b> $(TZ=Asia/Jakarta date '+%Y-%m-%d %H:%M:%S WIB')
           📦 <b>Package:</b> <code>${ZIP_NAME}</code>
 
-          🔗 <a href=\"${RUN_URL}\">Unduh dari Artifacts (halaman run)</a>"
+          🔗 <a href=\"${RUN_URL}\">Download (halaman run)</a>"
           else
             
           # ───── GAGAL ─────
