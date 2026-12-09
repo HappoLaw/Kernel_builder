@@ -2,11 +2,11 @@
 
 <img src="https://raw.githubusercontent.com/Codename-riho/Kernel_builder/Builders/assets/cryo-kernel.jpg" alt="Cryo Kernel - Reborn from a Dark Destiny" width="100%">
 
-# ❄️ Cryo Kernel Builder
+# ❄️ Topaz Kernel Builder Fork
 
 **Reborn from a Dark Destiny**
 
-Pipeline GitHub Actions untuk membangun, mem-patch, dan mengemas **Cryo Kernel**.
+Pipeline GitHub Actions untuk membangun, mem-patch, dan mengemas **Topaz Kernel**.
 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENCE)
 [![Built with GitHub Actions](https://img.shields.io/badge/built%20with-GitHub%20Actions-2088FF.svg)](https://github.com/Codename-riho/Kernel_builder/actions)
@@ -19,7 +19,7 @@ Pipeline GitHub Actions untuk membangun, mem-patch, dan mengemas **Cryo Kernel**
 
 ## 📖 Tentang
 
-Kernel_builder adalah sistem build di balik **Cryo Kernel**. Semuanya berjalan di GitHub Actions, jadi tidak perlu toolchain lokal. Pilih workflow, jalankan, lalu unduh zip **AnyKernel3** siap flash dari artifact hasil run.
+Kernel_builder adalah sistem build di balik **Topaz Kernel**. Semuanya berjalan di GitHub Actions, jadi tidak perlu toolchain lokal. Pilih workflow, jalankan, lalu unduh zip **AnyKernel3** siap flash dari artifact hasil run.
 
 ## ✨ Fitur
 
