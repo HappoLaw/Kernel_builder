@@ -84,7 +84,7 @@ on:
                                   
 jobs:
   build-kernels:
-    name: "❄️ Build Cryo ${{ matrix.base == 'gki' && 'GKI' || 'CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }} kernel"
+    name: " Build Kernel ${{ matrix.base == 'gki' && 'GKI' || 'CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }} kernel"
     runs-on: ubuntu-26.04
     timeout-minutes: 300
     strategy:
@@ -2726,9 +2726,9 @@ jobs:
           |                           ##                        |
           |                           ""                        |
           |                                                     |
-          |                C R Y O   K E R N E L                |
+          |                 T O P A Z  K E R N E L                |
           |   -----*  Forged in the cold of Snezhnaya  *-----   |
-          |                    by Dyatzhya                    |
+          |                    by KernelTopaz                    |
           |                                                     |
           +--------------------- * - + - * ---------------------+
           |                                                     |
@@ -2759,12 +2759,12 @@ jobs:
           |               Cold. Sharp. Unyielding.              |
           |              Powered by Github Actions              |
           +--------------------- * - + - * ---------------------+
-          Installing Cryo Kernel...
+          Installing Topaz Kernel...
           EOF
           
           # Create ZIP
           DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
-          ZIP_NAME="CryoKernel_AK3-${DATE_WIB}.zip"
+          ZIP_NAME="KernelTopaz_AK3-${DATE_WIB}.zip"
           cd AnyKernel3
           # anykernel.sh aborts unless SHA256SUMS covers the selected image
           sha256sum Image.* > SHA256SUMS
@@ -2780,7 +2780,7 @@ jobs:
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: CryoKernel-AK3-${{ steps.package.outputs.date_wib }}
+          name: KernelTopaz-AK3-${{ steps.package.outputs.date_wib }}
           path: ${{ env.ZIP_NAME }}
           archive: false
           retention-days: 30
@@ -2895,7 +2895,7 @@ jobs:
           • KSU Manager: <code>${MANAGER}</code>
           • SUSFS: <code>${SUSFS_TEXT}</code>
           • Droidspaces: <code>${DROIDSPACES_TEXT}</code>
-          • Local Version: <code>Cryo-GKI-${DATE}</code>, <code>Cryo-CLO-${DATE}</code>
+          • Local Version: <code>KernelTopaz-GKI-${DATE}</code>, <code>KernekTopaz-CLO-${DATE}</code>
           • Build Tools: <code>${BUILD_TOOLS}</code>
 
           🕐 <b>Build Date:</b> $(TZ=Asia/Jakarta date '+%Y-%m-%d %H:%M:%S WIB')
