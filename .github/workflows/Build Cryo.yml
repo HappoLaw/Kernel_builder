@@ -105,7 +105,7 @@ jobs:
       KERNEL_REPO: https://github.com/Codename-riho/Kernel_builder.git
       KERNEL_BRANCH: ${{ matrix.base == 'gki' && 'google' || 'codelinaro' }}
       DEFCONFIG_NAME: gki_defconfig
-      LOCAL_VERSION: ${{ matrix.base == 'gki' && '-Cryo-GKI' || '-Cryo-CLO' }}
+      LOCAL_VERSION: ${{ matrix.base == 'gki' && '-Kernel-Topaz-GKI' || '-Kernel-Topaz-CLO' }}
       OUTPUT_NAME: Image.${{ matrix.base }}.${{ matrix.ksu }}
       WORK_DIR: ${{ github.workspace }}
       
