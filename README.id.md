@@ -52,7 +52,7 @@ Daftar patch, rujukan upstream, pemakaian dalam build, dan catatan pemeliharaan 
 
 ## 🧩 Dukungan multi-manager (KernelSU-Next)
 
-Cryo Kernel membawa patch yang membuat kernel memercayai lebih dari satu tanda tangan manager KernelSU, termasuk manager versi **spoofed** yang memakai package name acak.
+Topaz Kernel membawa patch yang membuat kernel memercayai lebih dari satu tanda tangan manager KernelSU, termasuk manager versi **spoofed** yang memakai package name acak.
 
 - Beberapa tanda tangan dipercaya, tetapi **maksimal 1 manager aktif bersamaan**.
 - Hanya UID aplikasi asli (10000-19999) yang bisa menjadi manager.
