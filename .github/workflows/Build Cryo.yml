@@ -2732,7 +2732,7 @@ jobs:
           |                       F O R K                       |
           +--------------------- * - + - * ---------------------+
           |                                                     |
-          |  * Topaz AUTHORITY ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ |
+          |  * Topaz AUTHORITY ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~|
           |   • Full LTO + Tick Rate 250 HZ                     |
           |   • Extra TCP Congestion With BBR v3 Support        |
           |   • Seasoned Stock Kernel                           |
@@ -2883,7 +2883,7 @@ jobs:
 
           <b>📦 Build Information:</b>
           • Kernel: <code>Linux ${KVER_SHOW}</code>
-          • Android: <code>13-16</code>
+          • Android: <code>13-17</code>
           • Branch: <code>android13-5.15-lts</code> (GKI), <code>kernel.lnx.5.15.r16-rel</code> (CLO)
           • Device: <code>${DEVICE_NAME}</code>
 
