@@ -2868,7 +2868,7 @@ jobs:
 
           <b>📦 Build Information:</b>
           • Kernel: <code>Linux ${KVER_SHOW}</code>
-          • Android: <code>13-16</code>
+          • Android: <code>13-17</code>
           • Branch: <code>GKICA</code> (GKI + CLO)
           • Device: <code>${DEVICE_NAME}</code>
 
