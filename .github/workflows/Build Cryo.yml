@@ -2522,7 +2522,6 @@ jobs:
                                   
       - name: "📋 Collect build warnings"
         if: always()
-        continue-on-error: true
         working-directory: ${{ env.WORK_DIR }}
         env:
           VARIANT_NAME: ${{ env.KERNEL_TAG }}
