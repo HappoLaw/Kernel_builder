@@ -2423,6 +2423,14 @@ jobs:
           fi
           echo "Membaca $CONFIG_OUT"
 
+          # ── Mode LTO aktif (full | thin | none) dibaca dari .config ──
+          if   grep -q '^CONFIG_LTO_CLANG_FULL=y' "$CONFIG_OUT"; then LTO_MODE=full
+          elif grep -q '^CONFIG_LTO_CLANG_THIN=y' "$CONFIG_OUT"; then LTO_MODE=thin
+          elif grep -q '^CONFIG_LTO_NONE=y'       "$CONFIG_OUT"; then LTO_MODE=none
+          else LTO_MODE=unknown; fi
+          echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
+          echo "  ℹ Active LTO Mode: $LTO_MODE"
+
           CHECK_LIST="CONFIG_LTO_CLANG_THIN CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
@@ -2457,7 +2465,7 @@ jobs:
           # Tool host (resolve_btfids, dtc, dll.) pakai gcc Ubuntu; kernel tetap dikompilasi clang custom
           HOST="HOSTCC=gcc HOSTCXX=g++ HOSTLD=ld HOSTAR=ar"
           make ARCH=arm64 LLVM=1 $HOST O=out "$DEFCONFIG_NAME"
-          # samakan dengan jalur build.sh (LTO=full)
+          # samakan dengan jalur build.sh (LTO=thin)
           scripts/config --file out/.config -e LTO_CLANG_THIN -d LTO_CLANG_FULL
           make ARCH=arm64 LLVM=1 $HOST O=out olddefconfig
 
@@ -2471,6 +2479,14 @@ jobs:
 
           # Baca .config sekali saja: daftar semua opsi yang bernilai =y
           ENABLED=" $({ grep -E '^CONFIG_[A-Za-z0-9_]+=y$' out/.config || true; } | cut -d= -f1 | tr '\n' ' ') "
+
+          # ── Mode LTO aktif (full | thin | none) dibaca dari .config ──
+          if   grep -q '^CONFIG_LTO_CLANG_FULL=y' out/.config; then LTO_MODE=full
+          elif grep -q '^CONFIG_LTO_CLANG_THIN=y' out/.config; then LTO_MODE=thin
+          elif grep -q '^CONFIG_LTO_NONE=y'       out/.config; then LTO_MODE=none
+          else LTO_MODE=unknown; fi
+          echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
+          echo "  ℹ Active LTO Mode: $LTO_MODE"
 
           # Catat hasil (format: varian CONFIG ok|miss); dirangkum satu kali di job "Package Kernels"
           CHECK_FILE="$WORK_DIR/config_check.txt"
@@ -2504,6 +2520,47 @@ jobs:
           PAHOLE_FLAGS="--btf_gen_floats --skip_encoding_btf_enum64"
           make ARCH=arm64 LLVM=1 $HOST PAHOLE_FLAGS="$PAHOLE_FLAGS" O=out -j"$(nproc --all)" Image 2>&1 | tee "$WORK_DIR/build_full.log"
                                   
+      - name: "📋 Collect build warnings"
+        if: always()
+        continue-on-error: true
+        working-directory: ${{ env.WORK_DIR }}
+        env:
+          VARIANT_NAME: ${{ env.KERNEL_TAG }}
+        run: |
+          set +e
+          LOG=build_full.log
+          if [ ! -s "$LOG" ]; then
+            printf '%s\t0\t-\t-\t(log build tidak ada)\n' "$VARIANT_NAME" > warn_info.txt
+            exit 0
+          fi
+          TAB="$(printf '\t')"
+          # Ambil baris warning compiler/linker/objtool/resolve_btfids (tanpa kode warna ANSI)
+          sed 's/\x1b\[[0-9;]*m//g' "$LOG" \
+            | grep -E 'warning:|(^|[^A-Za-z])WARN(ING)?:' > warn_raw.txt
+          # Format: varian <TAB> jumlah <TAB> flag <TAB> lokasi <TAB> pesan (pesan identik digabung)
+          awk -v v="$VARIANT_NAME" '
+            function trim(s){ gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+            {
+              i = index($0, "warning:")
+              if (i > 0) { loc = trim(substr($0, 1, i-1)); msg = trim(substr($0, i+8)) }
+              else if (match($0, /WARN(ING)?:/)) { loc = trim(substr($0, 1, RSTART-1)); msg = trim(substr($0, RSTART+RLENGTH)) }
+              else next
+              sub(/:$/, "", loc); sub(/:[0-9]+$/, "", loc)
+              sub(/^.*\/(common|clo)\//, "", loc)
+              gsub(/\t/, " ", msg); gsub(/\t/, " ", loc)
+              flag = "-"
+              if (match(msg, /\[-W[A-Za-z0-9_+=-]+\]$/)) flag = substr(msg, RSTART+1, RLENGTH-2)
+              if (loc == "") loc = "-"
+              if (!(msg in cnt)) { first[msg] = loc; fl[msg] = flag }
+              cnt[msg]++
+            }
+            END {
+              n = 0
+              for (m in cnt) { printf "%s\t%d\t%s\t%s\t%s\n", v, cnt[m], fl[m], first[m], m; n++ }
+              if (n == 0) printf "%s\t0\t-\t-\t(tidak ada warning)\n", v
+            }' warn_raw.txt | sort -t "$TAB" -k2,2nr > warn_info.txt
+          echo "📋 Warning build: $(wc -l < warn_raw.txt) baris, $(wc -l < warn_info.txt) unik"
+                                  
       - name: "🚨 Collect Error Logs (On Failure)"
         if: failure()
         uses: actions/upload-artifact@v7
@@ -2526,6 +2583,8 @@ jobs:
             ${{ env.WORK_DIR }}/config_check.txt
             ${{ env.WORK_DIR }}/ksu_info.txt
             ${{ env.WORK_DIR }}/bbr_info.txt
+            ${{ env.WORK_DIR }}/lto_info.txt
+            ${{ env.WORK_DIR }}/warn_info.txt
           retention-days: 1
           if-no-files-found: ignore
           
@@ -2601,6 +2660,8 @@ jobs:
           CHECKS=$(find ./artifacts -type f -name config_check.txt 2>/dev/null | sort)
           KSU_INFOS=$(find ./artifacts -type f -name ksu_info.txt 2>/dev/null | sort)
           BBR_INFOS=$(find ./artifacts -type f -name bbr_info.txt 2>/dev/null | sort)
+          LTO_INFOS=$(find ./artifacts -type f -name lto_info.txt 2>/dev/null | sort)
+          WARN_INFOS=$(find ./artifacts -type f -name warn_info.txt 2>/dev/null | sort)
           INFO_FILE="kernel_config_info.md"
           DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
 
@@ -2634,6 +2695,14 @@ jobs:
                 }'
             fi
 
+            # ── LTO: mode aktif dari .config ──
+            if [ -n "$LTO_INFOS" ]; then
+              # shellcheck disable=SC2086
+              cat $LTO_INFOS | awk '
+                { m[$2]=m[$2] (m[$2]==""?"":", ") $1 }
+                END { for (k in m) print "- ℹ️ `LTO=" k "` (" m[k] ")" }'
+            fi
+            
             # ── 2. Detail KSU (varian dengan nilai sama digabung satu baris) ──
             if [ -n "$KSU_INFOS" ]; then
               echo
@@ -2671,6 +2740,53 @@ jobs:
             fi
 
             echo
+            # ── 4. Warning dari proses build ──
+            if [ -n "$WARN_INFOS" ]; then
+              echo
+              echo "### ⚠️ Warning generated by build process"
+              # shellcheck disable=SC2086
+              cat $WARN_INFOS | awk -F'\t' '
+                function esc(s) { gsub(/\|/, "\\|", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s); return s }
+                {
+                  v=$1
+                  if (!(v in sv)) { sv[v]=1; vo[++nv]=v }
+                  if ($2+0 == 0) next
+                  tot[v]+=$2; uniq[v]++
+                  fc[v SUBSEP $3]+=$2
+                  if (nd[v] < 10) {
+                    nd[v]++
+                    det[v] = det[v] sprintf("| %d | `%s` | %s |\n", $2, esc(substr($4,1,80)), esc(substr($5,1,160)))
+                  }
+                }
+                END {
+                  print "| Varian | Total | Unik | Flag teratas |"
+                  print "|---|---|---|---|"
+                  for (i=1; i<=nv; i++) {
+                    v=vo[i]; top=""
+                    for (r=1; r<=5; r++) {
+                      best=""; bc=0
+                      for (k in fc) { split(k, a, SUBSEP); if (a[1]!=v || (k in used)) continue; if (fc[k]>bc) { bc=fc[k]; best=k } }
+                      if (best=="") break
+                      used[best]=1; split(best, a, SUBSEP)
+                      top = top (top==""?"":", ") (a[2]=="-" ? "tanpa flag" : a[2]) " (" bc ")"
+                    }
+                    printf "| %s | %d | %d | %s |\n", v, tot[v], uniq[v], (top==""?"—":top)
+                  }
+                  for (i=1; i<=nv; i++) { v=vo[i]; if (tot[v]==0) continue
+                    print ""
+                    print "<details><summary>" v ": " nd[v] " warning teratas</summary>"
+                    print ""
+                    print "| Jml | Lokasi | Pesan |"
+                    print "|---|---|---|"
+                    printf "%s", det[v]
+                    print ""
+                    print "</details>"
+                  }
+                }'
+              echo
+              echo "Daftar lengkap: artifact \`config-check-<varian>\` → \`warn_info.txt\`"
+            fi
+
             echo "📄 Info lengkap tersedia sebagai artifact \`kernel-config-info-${DATE_WIB}\`"
           } | tee "$INFO_FILE" >> "$GITHUB_STEP_SUMMARY"
 
