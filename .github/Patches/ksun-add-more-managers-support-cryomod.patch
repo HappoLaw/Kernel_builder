@@ -39,6 +39,14 @@ to be crowned at a time.
 - Kbuild: extended signature list, KSU_NEXT_MANAGER_EXTRA appends more
   signatures to the list, KSU_MANAGER_TRACE=1 enables the candidate log,
   do not pin KSU_MANAGER_PACKAGE
+
+Rebased on pershoot/KernelSU-Next dev-susfs (UID policy snapshots,
+tiann/KernelSU#4067): ksu_set_manager_appid() is now out of line and
+every change of the crowned set takes ksu_uid_policy_mutex, bumps the
+policy generation and notifies the snapshot readers, as upstream does.
+The slot writers (add/remove/invalidate/set) therefore live in
+throne_tracker.c instead of being inline in manager_identity.h.
+
 ---
  kernel/Kbuild                     |  34 +++-
  kernel/manager/apk_sign.c         | 183 ++++++++++++++++----
@@ -51,10 +59,10 @@ to be crowned at a time.
  8 files changed, 630 insertions(+), 59 deletions(-)
 
 diff --git a/kernel/Kbuild b/kernel/Kbuild
-index cf96240..6953dd6 100644
+index 732ce8ac..758f8f7f 100644
 --- a/kernel/Kbuild
 +++ b/kernel/Kbuild
-@@ -220,10 +220,40 @@ KSU_NEW_DCACHE_FLUSH := $(shell grep -q __flush_dcache_area $(srctree)/arch/arm6
+@@ -221,10 +221,40 @@ KSU_NEW_DCACHE_FLUSH := $(shell grep -q __flush_dcache_area $(srctree)/arch/arm6
  $(info -- KernelSU-Next new DCACHE flush: $(KSU_NEW_DCACHE_FLUSH))
  
  ifndef KSU_NEXT_MANAGER_LIST
@@ -98,7 +106,7 @@ index cf96240..6953dd6 100644
  ccflags-y += -DKSU_MANAGER_PACKAGE=\"$(KSU_MANAGER_PACKAGE)\"
  $(info -- KernelSU-Next Manager package name: $(KSU_MANAGER_PACKAGE))
 diff --git a/kernel/manager/apk_sign.c b/kernel/manager/apk_sign.c
-index 327b326..c9f8568 100644
+index 327b3269..c9f8568a 100644
 --- a/kernel/manager/apk_sign.c
 +++ b/kernel/manager/apk_sign.c
 @@ -28,6 +28,12 @@ struct sdesc {
@@ -339,7 +347,7 @@ index 327b326..c9f8568 100644
  	return false;
  }
 diff --git a/kernel/manager/manager_identity.h b/kernel/manager/manager_identity.h
-index 1268f44..943ba10 100644
+index 5e79e0b3..9a2ac4c2 100644
 --- a/kernel/manager/manager_identity.h
 +++ b/kernel/manager/manager_identity.h
 @@ -1,11 +1,24 @@
@@ -367,7 +375,7 @@ index 1268f44..943ba10 100644
  
  #ifdef CONFIG_KSU_DISABLE_MANAGER
  static inline bool ksu_is_manager_appid_valid()
-@@ -36,37 +49,170 @@ static inline void ksu_set_manager_appid(uid_t appid)
+@@ -36,35 +49,132 @@ static inline void ksu_set_manager_appid(uid_t appid)
  static inline void ksu_invalidate_manager_uid()
  {
  }
@@ -401,13 +409,14 @@ index 1268f44..943ba10 100644
 +}
  #else
 -extern uid_t ksu_manager_appid; // DO NOT DIRECT USE
-+// Slots are only written under throne_tracker_mutex; readers are lockless.
++// Slots are only written under throne_tracker_mutex (and ksu_uid_policy_mutex,
++// see throne_tracker.c); readers are lockless.
 +extern uid_t ksu_manager_appids[KSU_MAX_MANAGERS]; // DO NOT DIRECT USE
  
 -static inline bool ksu_is_manager_appid_valid()
 +static inline uid_t ksu_manager_appid_at(int idx)
  {
--    return ksu_manager_appid != KSU_INVALID_APPID;
+-    return READ_ONCE(ksu_manager_appid) != KSU_INVALID_APPID;
 +    return READ_ONCE(ksu_manager_appids[idx]);
  }
  
@@ -425,13 +434,13 @@ index 1268f44..943ba10 100644
 +
 +static inline bool ksu_is_manager_appid_valid()
  {
--    return unlikely(ksu_manager_appid == current_uid().val % KSU_PER_USER_RANGE);
+-    return unlikely(READ_ONCE(ksu_manager_appid) == current_uid().val % KSU_PER_USER_RANGE);
 +    return ksu_manager_appid_count() > 0;
  }
  
  static inline bool is_uid_manager(uid_t uid)
  {
--    return unlikely(ksu_manager_appid == uid % KSU_PER_USER_RANGE);
+-    return unlikely(READ_ONCE(ksu_manager_appid) == uid % KSU_PER_USER_RANGE);
 +    int i;
 +
 +#ifndef KSU_MANAGER_ALL_USERS
@@ -451,13 +460,15 @@ index 1268f44..943ba10 100644
 +            return true;
 +    }
 +    return false;
-+}
-+
+ }
+ 
+-static inline uid_t ksu_get_manager_appid()
 +// Driver call protection: every manager-only driver call goes through here.
 +// Besides the uid match, the caller must be a plain app process: no kernel
 +// thread and no uid switching (euid must equal uid).
 +static inline bool is_manager()
-+{
+ {
+-    return READ_ONCE(ksu_manager_appid);
 +    uid_t uid = current_uid().val;
 +
 +    if (!is_uid_manager(uid))
@@ -465,12 +476,13 @@ index 1268f44..943ba10 100644
 +    return !(current->flags & PF_KTHREAD) && current_euid().val == uid;
  }
  
+-void ksu_set_manager_appid(uid_t appid);
 +// First crowned manager (kept for callers that only know about one manager)
- static inline uid_t ksu_get_manager_appid()
- {
--    return ksu_manager_appid;
++static inline uid_t ksu_get_manager_appid()
++{
 +    int i;
-+
+ 
+-static inline void ksu_invalidate_manager_uid()
 +    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
 +        uid_t appid = ksu_manager_appid_at(i);
 +
@@ -478,36 +490,12 @@ index 1268f44..943ba10 100644
 +            return appid;
 +    }
 +    return KSU_INVALID_APPID;
- }
- 
--static inline void ksu_set_manager_appid(uid_t appid)
-+// Crown one more manager. Returns false when all slots are taken or appid is not an app uid.
-+static inline bool ksu_add_manager_appid(uid_t appid)
-+{
-+    int i, free_slot = -1;
-+
-+    // slots hold plain app ids only: anything with a user prefix, a system uid,
-+    // a shared uid or an isolated uid is never crowned
-+    if (appid < KSU_FIRST_APP_APPID || appid > KSU_LAST_APP_APPID)
-+        return false;
-+
-+    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
-+        uid_t cur = ksu_manager_appid_at(i);
-+
-+        if (cur == appid)
-+            return true; // already crowned
-+        if (cur == KSU_INVALID_APPID && free_slot < 0)
-+            free_slot = i;
-+    }
-+    if (free_slot < 0)
-+        return false;
-+    WRITE_ONCE(ksu_manager_appids[free_slot], appid);
-+    return true;
 +}
 +
 +// Slot index of a crowned manager, or -1 when appid is not crowned
 +static inline int ksu_manager_slot_of(uid_t appid)
-+{
+ {
+-    ksu_set_manager_appid(KSU_INVALID_APPID);
 +    int i;
 +
 +    if (appid == KSU_INVALID_APPID)
@@ -517,39 +505,22 @@ index 1268f44..943ba10 100644
 +            return i;
 +    }
 +    return -1;
-+}
-+
-+static inline void ksu_remove_manager_appid(uid_t appid)
- {
--    ksu_manager_appid = appid;
-+    int i;
-+
-+    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
-+        if (ksu_manager_appid_at(i) == appid)
-+            WRITE_ONCE(ksu_manager_appids[i], KSU_INVALID_APPID);
-+    }
  }
- 
- static inline void ksu_invalidate_manager_uid()
- {
--    ksu_manager_appid = KSU_INVALID_APPID;
-+    int i;
 +
-+    for (i = 0; i < KSU_MAX_MANAGERS; i++)
-+        WRITE_ONCE(ksu_manager_appids[i], KSU_INVALID_APPID);
-+}
-+
++// The writers live in throne_tracker.c: they take ksu_uid_policy_mutex, bump the
++// uid policy generation and wake the snapshot readers, like upstream's
++// ksu_set_manager_appid() does.
++// Crown one more manager. Returns false when all slots are taken or appid is not an app uid.
++bool ksu_add_manager_appid(uid_t appid);
++void ksu_remove_manager_appid(uid_t appid);
++void ksu_invalidate_manager_uid(void);
 +// Old single-manager semantic: replace every crowned manager with this one
-+static inline void ksu_set_manager_appid(uid_t appid)
-+{
-+    ksu_invalidate_manager_uid();
-+    if (appid != KSU_INVALID_APPID)
-+        ksu_add_manager_appid(appid);
- }
++void ksu_set_manager_appid(uid_t appid);
  #endif
  
+ #endif // __KSU_H_MANAGER_IDENTITY
 diff --git a/kernel/manager/throne_tracker.c b/kernel/manager/throne_tracker.c
-index 8642906..49d5aee 100644
+index ef3ee80d..8198d7ab 100644
 --- a/kernel/manager/throne_tracker.c
 +++ b/kernel/manager/throne_tracker.c
 @@ -4,6 +4,7 @@
@@ -560,7 +531,7 @@ index 8642906..49d5aee 100644
  #include <linux/list.h>
  #include <linux/slab.h>
  #include <linux/string.h>
-@@ -27,10 +28,85 @@
+@@ -28,26 +29,171 @@
  
  static DEFINE_MUTEX(throne_tracker_mutex);
  
@@ -568,12 +539,103 @@ index 8642906..49d5aee 100644
 +#ifndef CONFIG_KSU_DISABLE_MANAGER
 +uid_t ksu_manager_appids[KSU_MAX_MANAGERS] = { [0 ... KSU_MAX_MANAGERS - 1] = KSU_INVALID_APPID };
 +#endif
+ 
+-void ksu_set_manager_appid(uid_t appid)
++#ifndef CONFIG_KSU_DISABLE_MANAGER
++// Slot writers. Every change of the crowned set goes through ksu_uid_policy_mutex,
++// bumps the uid policy generation and notifies the snapshot readers after unlock
++// (same contract as upstream's single-slot ksu_set_manager_appid()).
++bool ksu_add_manager_appid(uid_t appid)
+ {
+-    bool changed;
++    int i, free_slot = -1;
++    bool ok = true, changed = false;
++
++    // slots hold plain app ids only: anything with a user prefix, a system uid,
++    // a shared uid or an isolated uid is never crowned
++    if (appid < KSU_FIRST_APP_APPID || appid > KSU_LAST_APP_APPID)
++        return false;
+ 
+     mutex_lock(&ksu_uid_policy_mutex);
+-    changed = ksu_manager_appid != appid;
+-    if (changed) {
+-        WRITE_ONCE(ksu_manager_appid, appid);
++    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++        uid_t cur = ksu_manager_appid_at(i);
++
++        if (cur == appid)
++            goto out; // already crowned
++        if (cur == KSU_INVALID_APPID && free_slot < 0)
++            free_slot = i;
++    }
++    if (free_slot < 0) {
++        ok = false;
++        goto out;
++    }
++    WRITE_ONCE(ksu_manager_appids[free_slot], appid);
++    ksu_uid_policy_changed();
++    changed = true;
++out:
++    mutex_unlock(&ksu_uid_policy_mutex);
++
++    if (changed)
++        ksu_uid_policy_notify();
++    return ok;
++}
++
++void ksu_remove_manager_appid(uid_t appid)
++{
++    int i;
++    bool changed = false;
++
++    mutex_lock(&ksu_uid_policy_mutex);
++    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++        if (ksu_manager_appid_at(i) == appid) {
++            WRITE_ONCE(ksu_manager_appids[i], KSU_INVALID_APPID);
++            changed = true;
++        }
++    }
++    if (changed)
+         ksu_uid_policy_changed();
++    mutex_unlock(&ksu_uid_policy_mutex);
++
++    if (changed)
++        ksu_uid_policy_notify();
++}
++
++void ksu_invalidate_manager_uid(void)
++{
++    int i;
++    bool changed = false;
++
++    mutex_lock(&ksu_uid_policy_mutex);
++    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++        if (ksu_manager_appid_at(i) != KSU_INVALID_APPID) {
++            WRITE_ONCE(ksu_manager_appids[i], KSU_INVALID_APPID);
++            changed = true;
++        }
+     }
++    if (changed)
++        ksu_uid_policy_changed();
+     mutex_unlock(&ksu_uid_policy_mutex);
+ 
+     if (changed)
+         ksu_uid_policy_notify();
+ }
+ 
++void ksu_set_manager_appid(uid_t appid)
++{
++    ksu_invalidate_manager_uid();
++    if (appid != KSU_INVALID_APPID)
++        ksu_add_manager_appid(appid);
++}
++#endif
 +
 +#ifndef KSU_MANAGER_PACKAGE
 +// number of packages seen by the last track_throne() run, used to decide when to rescan
 +static size_t last_pkg_count;
 +#endif
- 
++
  #define DATA_PATH_LEN 384 // 384 is enough for /data/app/<package>/base.apk
  
 +#ifndef CONFIG_KSU_DISABLE_MANAGER
@@ -647,7 +709,7 @@ index 8642906..49d5aee 100644
  static char cached_manager_apk_path[DATA_PATH_LEN];
  
  #define SYSTEM_PACKAGES_LIST_PATH "/data/system/packages.list"
-@@ -41,7 +117,8 @@ struct uid_data {
+@@ -58,7 +204,8 @@ struct uid_data {
  	char package[KSU_MAX_PACKAGE_NAME];
  };
  
@@ -657,7 +719,7 @@ index 8642906..49d5aee 100644
  {
  	struct list_head *list = (struct list_head *)uid_data;
  	struct uid_data *np;
-@@ -61,7 +138,7 @@ static void crown_manager(const char *apk, struct list_head *uid_data)
+@@ -78,7 +225,7 @@ static void crown_manager(const char *apk, struct list_head *uid_data)
  
  	if (get_pkg_from_apk_dir_path(pkg, dir_path) < 0) {
  		pr_err("Failed to get package name from apk dir path: %s\n", dir_path);
@@ -666,7 +728,7 @@ index 8642906..49d5aee 100644
  	}
  	pr_info("manager pkg: %s\n", pkg);
  	target_pkg = pkg;
-@@ -69,11 +146,22 @@ static void crown_manager(const char *apk, struct list_head *uid_data)
+@@ -86,11 +233,22 @@ static void crown_manager(const char *apk, struct list_head *uid_data)
  
  	list_for_each_entry (np, list, list) {
  		if (strncmp(np->package, target_pkg, KSU_MAX_PACKAGE_NAME) == 0) {
@@ -691,7 +753,7 @@ index 8642906..49d5aee 100644
  }
  
  struct data_path {
-@@ -237,9 +325,15 @@ static void search_manager(const char *path, int depth, struct list_head *uid_da
+@@ -254,9 +412,15 @@ static void search_manager(const char *path, int depth, struct list_head *uid_da
  			if (unlikely(!is_manager))
  				goto skip_iterate;
  
@@ -710,7 +772,7 @@ index 8642906..49d5aee 100644
  
  		skip_iterate:
  			list_del(&pos->list);
-@@ -265,6 +359,114 @@ static bool is_uid_exist(uid_t uid, char *package, void *data)
+@@ -282,6 +446,114 @@ static bool is_uid_exist(uid_t uid, char *package, void *data)
  	return exist;
  }
  
@@ -825,7 +887,7 @@ index 8642906..49d5aee 100644
  static void track_throne_function(bool prune_only)
  {
  	mutex_lock(&throne_tracker_mutex);
-@@ -346,6 +548,7 @@ static void track_throne_function(bool prune_only)
+@@ -363,6 +635,7 @@ static void track_throne_function(bool prune_only)
  	if (prune_only)
  		goto prune;
  
@@ -833,7 +895,7 @@ index 8642906..49d5aee 100644
  	// first, check if manager_uid exist!
  	uid_t manager_package_uid = KSU_INVALID_APPID;
  	bool need_rescan = false;
-@@ -416,6 +619,66 @@ static void track_throne_function(bool prune_only)
+@@ -433,6 +706,66 @@ static void track_throne_function(bool prune_only)
  		pr_info("Search manager finished\n");
  	}
  
@@ -901,7 +963,7 @@ index 8642906..49d5aee 100644
  	// then prune the allowlist
  	ksu_prune_allowlist(is_uid_exist, &uid_list);
 diff --git a/kernel/manager/throne_tracker.h b/kernel/manager/throne_tracker.h
-index db648c2..e72200d 100644
+index db648c23..e72200d2 100644
 --- a/kernel/manager/throne_tracker.h
 +++ b/kernel/manager/throne_tracker.h
 @@ -21,11 +21,25 @@ static inline void track_throne(bool prune_only)
@@ -931,12 +993,12 @@ index db648c2..e72200d 100644
  
  static inline void susfs_renew_uid_filters(void)
 diff --git a/kernel/policy/allowlist.c b/kernel/policy/allowlist.c
-index c54bcf7..6c62ffd 100644
+index b6295994..bc415f29 100644
 --- a/kernel/policy/allowlist.c
 +++ b/kernel/policy/allowlist.c
-@@ -295,7 +295,7 @@ bool ksu_uid_should_umount(uid_t uid)
-     struct app_profile *profile;
-     bool res;
+@@ -353,7 +353,7 @@ bool __ksu_is_allow_uid_for_current(uid_t uid)
+ bool ksu_uid_should_umount(uid_t uid)
+ {
  #ifndef CONFIG_KSU_SUSFS
 -    if (likely(ksu_is_manager_appid_valid()) && unlikely(ksu_get_manager_appid() == uid % PER_USER_RANGE)) {
 +    if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(uid))) {
@@ -944,10 +1006,10 @@ index c54bcf7..6c62ffd 100644
          return false;
      }
 diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
-index fb2d47a..0dd6aca 100644
+index ebd6061c..685f3050 100644
 --- a/kernel/supercall/dispatch.c
 +++ b/kernel/supercall/dispatch.c
-@@ -356,8 +356,11 @@ static int do_uid_should_umount(void __user *arg)
+@@ -375,8 +375,11 @@ static int do_uid_should_umount(void __user *arg)
  static int do_get_manager_appid(void __user *arg)
  {
      struct ksu_get_manager_appid_cmd cmd;
@@ -961,7 +1023,7 @@ index fb2d47a..0dd6aca 100644
      if (copy_to_user(arg, &cmd, sizeof(cmd))) {
          pr_err("get_manager_appid: copy_to_user failed\n");
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
-index b759f69..1232abe 100644
+index b759f699..1232abea 100644
 --- a/kernel/supercall/supercall.c
 +++ b/kernel/supercall/supercall.c
 @@ -18,6 +18,7 @@
