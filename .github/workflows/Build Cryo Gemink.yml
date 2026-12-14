@@ -2805,8 +2805,6 @@ jobs:
 
           # Clone AnyKernel3
           git clone --depth=1 https://github.com/Codename-riho/AnyKernel3.git -b master AnyKernel3
-          # Customize display branding without changing installer logic
-          sed -i 's/Project-Cryo/KernelTopaz/g; s/Choose Cryo Variant/Choose Topaz Variant/g; s/Pilih Varian Cryo/Pilih Varian Topaz/g' AnyKernel3/anykernel.sh
 
           # Copy kernel images
           find ./artifacts -name "Image.*" -exec cp {} AnyKernel3/ \;
