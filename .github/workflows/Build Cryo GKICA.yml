@@ -2812,7 +2812,7 @@ jobs:
                 --data-urlencode "photo=${TELEGRAM_IMAGE_URL}" \
                 --data-urlencode "caption=${text}" \
                 --data-urlencode "parse_mode=HTML")
-              if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (foto)"; return 0; fi
+              if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram Sent (photo)"; return 0; fi
               echo "::warning::sendPhoto ditolak: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null). Coba kirim teks."
             fi
             resp=$(curl -sS "$API/sendMessage" \
