@@ -104,7 +104,7 @@ jobs:
       KERNEL_REPO: https://github.com/Codename-riho/Kernel_builder.git
       KERNEL_BRANCH: GKICA
       DEFCONFIG_NAME: gki_defconfig
-      LOCAL_VERSION: -Cryo-GKICA
+      LOCAL_VERSION: -Topaz-GKICA
       OUTPUT_NAME: Image.${{ matrix.base }}.${{ matrix.ksu }}
       WORK_DIR: ${{ github.workspace }}
       
@@ -2934,7 +2934,7 @@ jobs:
                 --data-urlencode "photo=${TELEGRAM_IMAGE_URL}" \
                 --data-urlencode "caption=${text}" \
                 --data-urlencode "parse_mode=HTML")
-              if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (foto)"; return 0; fi
+              if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram Sent (photo)"; return 0; fi
               echo "::warning::sendPhoto ditolak: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null). Coba kirim teks."
             fi
             resp=$(curl -sS "$API/sendMessage" \
@@ -3002,7 +3002,7 @@ jobs:
           • SUSFS: <code>${SUSFS_TEXT}</code>
           • Gaming Mode : <code>Enabled Force Push Performance</code>
           • Droidspaces: <code>${DROIDSPACES_TEXT}</code>
-          • Local Version: <code>Cryo-GKICA-${DATE}</code>
+          • Local Version: <code>Topaz-GKICA-${DATE}</code>
           • Build Tools: <code>${BUILD_TOOLS}</code>
 
           🕐 <b>Build Date:</b> $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M:%S')
