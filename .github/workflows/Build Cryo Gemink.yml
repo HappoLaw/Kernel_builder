@@ -2902,7 +2902,7 @@ jobs:
           DROIDSPACES_SUPPORT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.droidspaces_support) != 'false' && 'true' || 'false' }}
           TOOLCHAIN_TYPE: ${{ inputs.toolchain_type || 'android-tools' }}
           CUSTOM_CLANG_REPO: ${{ inputs.customClangRepo }}
-          DEVICE_NAME: "Redmi Note 12 4G"
+          DEVICE_NAME: "Redmi Note 12 4G, Redmi Note 13 4G"
           SPOOF_INPUT: ${{ inputs.kernelSpoofVersion }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
