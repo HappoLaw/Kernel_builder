@@ -1729,8 +1729,6 @@ jobs:
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
           SPOOF_VERSION: ${{ inputs.kernelSpoofVersion }}
-          # Proses yang SELALU melihat versi ASLI (pemanggil libvintf). Nama proses utama, maks 15 karakter.
-          KEEP_COMMS: "init vendor_init system_server vold update_engine servicemanager hwservicemanage vndservicemanag vintf checkvintf"
           # 1 = catat nama tiap proses sekali di dmesg (SPOOF/REAL)
           VINTF_SPOOF_DEBUG: "0"
         run: |
@@ -1753,19 +1751,15 @@ jobs:
             || { echo "::error::BUILD_TIME tidak valid: '${BUILD_TIME:-}'"; exit 1; }
           [[ "$VINTF_SPOOF_DEBUG" =~ ^[01]$ ]] \
             || { echo "::error::VINTF_SPOOF_DEBUG harus 0 atau 1"; exit 1; }
-          for c in $KEEP_COMMS; do
-            [[ "$c" =~ ^[A-Za-z0-9_.-]{1,15}$ ]] \
-              || { echo "::error::Nama proses tidak valid di KEEP_COMMS: '$c'"; exit 1; }
-          done
 
           FULL_VERSION="${SPOOF_VERSION}${LOCAL_VERSION}-${BUILD_TIME}"
           if [ "${#FULL_VERSION}" -gt 64 ]; then
             echo "::error::Versi terlalu panjang (${#FULL_VERSION} > 64 karakter)"; exit 1
           fi
-          echo "➡️ Default untuk semua proses kecuali KEEP_COMMS (SUSFS menang bila aktif): $FULL_VERSION"
+          echo "➡️ Spoof untuk aplikasi (uid >= 10000), adb shell (uid 2000) dan zygote, lainnya versi asli: $FULL_VERSION"
 
           # ── 2) Patch kernel (anchor teks, bukan nomor baris) ──
-          export FULL_VERSION KEEP_COMMS VINTF_SPOOF_DEBUG
+          export FULL_VERSION VINTF_SPOOF_DEBUG
           # Patcher ditulis dalam Rust (rustc bawaan runner, tanpa crate eksternal)
           if ! command -v rustc >/dev/null 2>&1; then
             echo "ℹ️ rustc belum ada, memasang..."
@@ -1777,7 +1771,7 @@ jobs:
           cat > "$PATCHER_DIR/vintf_patcher.rs" <<'RUST'
           // vintf_patcher.rs - patch kernel (uname/proc) untuk Kernel Version Spoof.
           // Dikompilasi (rustc, tanpa cargo/crate eksternal) & dijalankan oleh workflow dari root source kernel.
-          // Env: FULL_VERSION, KEEP_COMMS (dipisah spasi), VINTF_SPOOF_DEBUG (0/1)
+          // Env: FULL_VERSION, VINTF_SPOOF_DEBUG (0/1)
           //
           // File dibaca per-byte (Latin-1 <-> char 1:1) supaya isi non-UTF-8 pada source kernel
           // tetap utuh saat ditulis kembali. Semua teks yang disisipkan murni ASCII.
@@ -1902,13 +1896,13 @@ jobs:
           #define VINTF_SPOOF_RELEASE "@RELEASE@"
           #define VINTF_SPOOF_DEBUG   @DEBUG@
 
-          /* false = proses pemanggil harus melihat versi kernel asli (VINTF) */
+          /* false = pemanggil BUKAN aplikasi/adb shell, harus melihat versi kernel asli */
           extern bool vintf_spoof_wanted(void);
 
           /*
            * Dipanggil setelah SUSFS:
-           *  - proses VINTF: release/version dikembalikan ke asli
-           *  - proses lain: spoof SUSFS dibiarkan; bila belum ada, pakai default workflow
+           *  - bukan aplikasi/adb shell: release/version dikembalikan ke asli
+           *  - aplikasi/adb shell: spoof SUSFS dibiarkan; bila belum ada, pakai default workflow
            */
           extern void vintf_spoof_apply(struct new_utsname *tmp);
 
@@ -1948,36 +1942,44 @@ jobs:
           #endif
 
           /*
-           * Nama proses (comm) bisa diganti aplikasi mana pun lewat prctl(PR_SET_NAME)
-           * atau /proc/self/comm, jadi nama saja tidak boleh jadi dasar kepercayaan.
-           * Hanya pemanggil dengan uid DAN euid root (0) atau system (1000) yang
-           * boleh dianggap pemanggil VINTF.
+           * Spoof HANYA untuk aplikasi dan shell adb. Dasarnya uid, bukan nama proses
+           * (comm bisa diganti aplikasi lewat prctl(PR_SET_NAME)):
+           *   uid >= 10000  aplikasi biasa (AID_APP_START), termasuk aplikasi yang diberi
+           *                 akses root oleh root manager: proses aplikasinya tetap uid app
+           *   uid == 2000   adb shell (AID_SHELL)
+           *   zygote/zygote64 (uid dan euid 0): System.getProperty("os.version") aplikasi
+           *                 adalah snapshot Zygote; kalau Zygote melihat versi asli, nilainya
+           *                 beda dengan uname() di aplikasi dan mudah terdeteksi
+           * Semua uid lain (root, system, HAL/daemon vendor, apexd, vold, init, ...)
+           * selalu melihat versi kernel ASLI. Proses yang sudah naik ke root (uid dan euid 0)
+           * juga melihat versi asli.
            */
-          static bool vintf_caller_trusted(void)
+          static bool vintf_spoof_target(void)
           {
               uid_t uid = __kuid_val(current_uid());
               uid_t euid = __kuid_val(current_euid());
+              char comm[TASK_COMM_LEN];
 
-              return (uid == 0 || uid == 1000) && (euid == 0 || euid == 1000);
+              if ((uid >= 10000 || uid == 2000) && (euid >= 10000 || euid == 2000))
+                  return true;
+
+              /* hanya root asli; nama proses utama, bukan nama thread */
+              if (uid != 0 || euid != 0)
+                  return false;
+              get_task_comm(comm, current->group_leader);
+              return !strcmp(comm, "zygote") || !strcmp(comm, "zygote64");
           }
 
           bool vintf_spoof_wanted(void)
           {
-              static const char * const keep[] = { @KEEP@ };
+              bool spoof;
+          #if VINTF_SPOOF_DEBUG
               char pname[TASK_COMM_LEN];
-              bool spoof = true;
-              int i;
 
               /* nama proses utama, bukan nama thread */
               get_task_comm(pname, current->group_leader);
-              if (vintf_caller_trusted()) {
-                  for (i = 0; i < ARRAY_SIZE(keep); i++) {
-                      if (!strcmp(pname, keep[i])) {
-                          spoof = false;
-                          break;
-                      }
-                  }
-              }
+          #endif
+              spoof = vintf_spoof_target();
           #if VINTF_SPOOF_DEBUG
               vintf_spoof_debug(pname, spoof);
           #endif
@@ -1990,7 +1992,7 @@ jobs:
 
               down_read(&uts_sem);
               if (!wanted) {
-                  /* VINTF: selalu versi asli, walau SUSFS sudah mengubahnya */
+                  /* bukan aplikasi/adb: selalu versi asli, walau SUSFS sudah mengubahnya */
                   strscpy(tmp->release, utsname()->release, sizeof(tmp->release));
                   strscpy(tmp->version, utsname()->version, sizeof(tmp->version));
               } else if (!strcmp(tmp->release, utsname()->release)) {
@@ -2022,15 +2024,7 @@ jobs:
                   Ok(v) => v,
                   Err(_) => die("FULL_VERSION tidak diset"),
               };
-              let keep: Vec<String> = env::var("KEEP_COMMS")
-                  .unwrap_or_default()
-                  .split_whitespace()
-                  .map(|w| w.to_string())
-                  .collect();
               let debug = env::var("VINTF_SPOOF_DEBUG").unwrap_or_else(|_| "0".to_string());
-              if keep.is_empty() {
-                  die("KEEP_COMMS kosong");
-              }
 
               let sys = "kernel/sys.c";
               let ver = "fs/proc/version.c";
@@ -2110,13 +2104,8 @@ jobs:
                   ""
               };
 
-              let keep_c = keep
-                  .iter()
-                  .map(|k| format!("\"{}\"", k))
-                  .collect::<Vec<_>>()
-                  .join(", ");
               let header = HEADER_TMPL.replace("@RELEASE@", &release).replace("@DEBUG@", &debug);
-              let func = FUNC_TMPL.replace("@KEEP@", &keep_c).replace("@SUSFS@", susfs_c);
+              let func = FUNC_TMPL.replace("@SUSFS@", susfs_c);
 
               let mut new_sys = format!("{}{}{}", &sys_src[..m_start], CALL, &sys_src[m_start..]);
               new_sys = format!("{}{}{}", &new_sys[..line_start], func, &new_sys[line_start..]);
@@ -2249,7 +2238,7 @@ jobs:
           fi
 
           echo "SPOOF_VERSION_APPLIED=${SPOOF_VERSION}" >> "$GITHUB_ENV"
-          echo "✅ Spoof terpasang: $FULL_VERSION (VINTF asli: $KEEP_COMMS)"
+          echo "✅ Spoof terpasang: $FULL_VERSION (aplikasi uid >= 10000, adb shell uid 2000, zygote)"
 
       - name: "✍️ Set kernel identity (localversion + build by/host)"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
