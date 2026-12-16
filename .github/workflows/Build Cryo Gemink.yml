@@ -123,7 +123,7 @@ jobs:
         with:
           sparse-checkout: .github/actions/setup-swap
 
-      - name: "✨ Setup workspace (cleanup + dependensi)"
+      - name: "✨ Set up workspace (cleanup + dependencies)"
         run: |
           set -euo pipefail
 
@@ -174,7 +174,7 @@ jobs:
           echo "📦 Paket baru: $(( PKG1 - PKG0 )) | penyimpanan terpakai: $(human "$USED")"
           echo "💾 Disk sesudah setup: $(df -h / | awk 'NR==2{print $4" bebas dari "$2" ("$5" terpakai)"}')"
           
-      - name: 🔥 Let the swap Cooking
+      - name: 🔥 Set up swap space
         uses: ./.github/actions/setup-swap
         
       - name: "🎭 Clone kernel source"
@@ -895,7 +895,7 @@ jobs:
           warn "Inject Kprofiles gagal, dilewati. Kprofiles dinonaktifkan dan build tetap lanjut"
           exit 0
           
-      - name: "🎮 Inject reflex + vorpal gemink governor"
+      - name: "🎮 Inject Reflex and Vorpal gaming governors"
         if: ${{ env.EXTRA_GOVERNOR == 'reflex + vorpal' }}
         shell: bash
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
@@ -1846,7 +1846,7 @@ jobs:
           
           echo "✅ Flag Makefile ($TOOLCHAIN_TYPE) ditambahkan"
 
-      - name: "🦎 Kernel Version Spoof (kompatibel SUSFS, VINTF tetap asli)"
+      - name: "🦎 Kernel Version Spoof (SUSFS compatible, original VINTF preserved)"
         if: ${{ inputs.kernelSpoofVersion != '' }}
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
@@ -2604,7 +2604,7 @@ jobs:
           PAHOLE_FLAGS="--btf_gen_floats --skip_encoding_btf_enum64"
           make ARCH=arm64 LLVM=1 $HOST PAHOLE_FLAGS="$PAHOLE_FLAGS" O=out -j"$(nproc --all)" Image 2>&1 | tee "$WORK_DIR/build_full.log"
                                   
-      - name: "🚨 Kumpulkan Log Error (Jika Gagal)"
+      - name: "🚨 Collect Error Logs (On Failure)"
         if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -2617,7 +2617,7 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
-      - name: "📤 Upload hasil cek konfigurasi"
+      - name: "📤 Upload configuration check results"
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -2676,7 +2676,7 @@ jobs:
           df -h /
                
   package-kernels:
-    name: "📦 Package Kernels"
+    name: "📦 Package Kernel ZIP"
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     needs: [build-kernels]
@@ -2691,7 +2691,7 @@ jobs:
         with:
           path: ./artifacts/
 
-      - name: "🧩 Ringkasan konfigurasi kernel"
+      - name: "🧩 Kernel configuration summary"
         if: needs.build-kernels.result == 'success'
         id: summary
         run: |
@@ -2777,7 +2777,7 @@ jobs:
           echo "info_file=$INFO_FILE" >> "$GITHUB_OUTPUT"
           echo "date_wib=$DATE_WIB" >> "$GITHUB_OUTPUT"
 
-      - name: "📤 Upload info konfigurasi (single file)"
+      - name: "📤 Upload configuration information (single file)"
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
@@ -2786,7 +2786,7 @@ jobs:
           retention-days: 30
           if-no-files-found: error
       
-      - name: "📦 Create release package"
+      - name: "📦 Create kernel ZIP package"
         if: needs.build-kernels.result == 'success'
         id: package
         run: |
