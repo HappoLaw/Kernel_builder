@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
      inputs:
       kernel_variant:
-        description: "Kernel variant to build (ksu/noksu x gki/clo; *-all = GKI and CLO; all = everything)"
+        description: "Varian kernel GKICA yang dibuild (ksu / noksu / all = keduanya)"
         type: choice
         options:
           - all
@@ -26,7 +26,7 @@ on:
           - noksu
         default: "all"
       ksu_manager:
-        description: "Root manager for the KSU variant"
+        description: "Root manager untuk varian KSU"
         type: choice
         options:
           - BakaSU 
@@ -38,18 +38,18 @@ on:
           - KernelSU-Official
         default: "BakaSU"
       ksu_ref:
-        description: "Optional: manager branch/tag (empty = manager default)"
+        description: "Opsional: branch/tag manager (kosong = bawaan tiap manager)"
         required: false
         default:  ""
       toolchain_type:
-        description: "Select the toolchain type"
+        description: "Pilih jenis Toolchain"
         type: choice
         options:
           - android-tools
           - custom-tools
         default: android-tools       
       customClangRepo:
-        description: "Clang repository (ONLY USED when 'custom-tools' is selected above)"
+        description: "Repo clang (HANYA DIPAKAI JIKA memilih 'custom-tools' di atas)"
         type: choice
         options:
           - greenforce-project/greenforce_clang
@@ -58,7 +58,7 @@ on:
           - XSans0/WeebX-Clang
         default: greenforce-project/greenforce_clang
       customClangTag:
-        description: "Release tag (optional; empty = latest. For ZyCromerZ, empty uses 14.0.6-20261022-release. Ignored for antman & WeebX)"
+        description: "Tag release (opsional; kosong = latest. ZyCromerZ kosong = 14.0.6-20261022-release. Diabaikan untuk antman & WeebX)"
         type: string
         required: false
         default: ""
@@ -73,7 +73,7 @@ on:
         type: boolean
         default: true
       kernelSpoofVersion:
-        description: "Spoof the kernel version in uname -r (format: X.Y or X.Y.Z; empty = disabled)"
+        description: "Spoof versi kernel di uname -r (format: X.Y atau X.Y.Z, kosong = nonaktif)"
         required: false
         type: string
         default: ""
@@ -2482,7 +2482,7 @@ jobs:
           PAHOLE_FLAGS="--btf_gen_floats --skip_encoding_btf_enum64"
           make ARCH=arm64 LLVM=1 $HOST PAHOLE_FLAGS="$PAHOLE_FLAGS" O=out -j"$(nproc --all)" Image 2>&1 | tee "$WORK_DIR/build_full.log"
                                   
-      - name: "🚨 Collect Error Logs (On Failure)"
+      - name: "🚨 Kumpulkan Log Error (Jika Gagal)"
         if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -2495,7 +2495,7 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
-      - name: "📤 Upload configuration check results"
+      - name: "📤 Upload hasil cek konfigurasi"
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -2569,7 +2569,7 @@ jobs:
         with:
           path: ./artifacts/
 
-      - name: "🧩 Kernel configuration summary"
+      - name: "🧩 Ringkasan konfigurasi kernel"
         if: needs.build-kernels.result == 'success'
         id: summary
         run: |
@@ -2655,7 +2655,7 @@ jobs:
           echo "info_file=$INFO_FILE" >> "$GITHUB_OUTPUT"
           echo "date_wib=$DATE_WIB" >> "$GITHUB_OUTPUT"
 
-      - name: "📤 Upload configuration information (single file)"
+      - name: "📤 Upload info konfigurasi (single file)"
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
@@ -2671,7 +2671,7 @@ jobs:
           set -e
 
           # Clone AnyKernel3
-          git clone --depth=1 https://github.com/HappoLaw/AnyKernel3.git -b master AnyKernel3
+          git clone --depth=1 https://github.com/Codename-riho/AnyKernel3.git -b master AnyKernel3
 
           # Copy kernel images
           find ./artifacts -name "Image.*" -exec cp {} AnyKernel3/ \;
@@ -2758,7 +2758,7 @@ jobs:
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: TopazKernel-AK3-${{ steps.package.outputs.date_wib }}
+          name: CryoKernel-AK3-${{ steps.package.outputs.date_wib }}
           path: ${{ env.ZIP_NAME }}
           archive: false
           retention-days: 30
