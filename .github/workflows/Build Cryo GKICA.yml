@@ -2554,7 +2554,7 @@ jobs:
           df -h /
                
   package-kernels:
-    name: "📦 Package Kernel ZIP"
+    name: "📦 Package Kernels"
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     needs: [build-kernels]
@@ -2671,7 +2671,7 @@ jobs:
           set -e
 
           # Clone AnyKernel3
-          git clone --depth=1 https://github.com/Codename-riho/AnyKernel3.git -b master AnyKernel3
+          git clone --depth=1 https://github.com/HappoLaw/AnyKernel3.git -b master AnyKernel3
 
           # Copy kernel images
           find ./artifacts -name "Image.*" -exec cp {} AnyKernel3/ \;
@@ -2758,7 +2758,7 @@ jobs:
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: CryoKernel-AK3-${{ steps.package.outputs.date_wib }}
+          name: TopazKernel-AK3-${{ steps.package.outputs.date_wib }}
           path: ${{ env.ZIP_NAME }}
           archive: false
           retention-days: 30
