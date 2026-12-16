@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
      inputs:
       kernel_variant:
-        description: "Kernel variant to build (ksu/noksu x gki/clo; *-all = GKI and CLO; all = everything)"
+        description: "Varian kernel yang dibuild (ksu/noksu x gki/clo; *-all = GKI dan CLO; all = semuanya)"
         type: choice
         options:
           - all
@@ -32,7 +32,7 @@ on:
           - noksu-all
         default: "all"
       ksu_manager:
-        description: "Root manager for the KSU variant"
+        description: "Root manager untuk varian KSU"
         type: choice
         options:
           - BakaSU 
@@ -42,18 +42,18 @@ on:
           - KernelSU-Official
         default: "BakaSU"
       ksu_ref:
-        description: "Optional: manager branch/tag (empty = manager default)"
+        description: "Opsional: branch/tag manager (kosong = bawaan tiap manager)"
         required: false
         default:  ""
       toolchain_type:
-        description: "Select the toolchain type"
+        description: "Pilih jenis Toolchain"
         type: choice
         options:
           - android-tools
           - custom-tools
         default: android-tools       
       customClangRepo:
-        description: "Clang repository (ONLY USED when 'custom-tools' is selected above)"
+        description: "Repo clang (HANYA DIPAKAI JIKA memilih 'custom-tools' di atas)"
         type: choice
         options:
           - greenforce-project/greenforce_clang
@@ -62,7 +62,7 @@ on:
           - XSans0/WeebX-Clang
         default: greenforce-project/greenforce_clang
       customClangTag:
-        description: "Release tag (optional; empty = latest. For ZyCromerZ, empty uses 14.0.6-20261022-release. Ignored for antman & WeebX)"
+        description: "Tag release (opsional; kosong = latest. ZyCromerZ kosong = 14.0.6-20261022-release. Diabaikan untuk antman & WeebX)"
         type: string
         required: false
         default: ""
@@ -77,7 +77,7 @@ on:
         type: boolean
         default: true
       kernelSpoofVersion:
-        description: "Spoof the kernel version in uname -r (format: X.Y or X.Y.Z; empty = disabled)"
+        description: "Spoof versi kernel di uname -r (format: X.Y atau X.Y.Z, kosong = nonaktif)"
         required: false
         type: string
         default: ""
@@ -1735,6 +1735,7 @@ jobs:
           
           echo "✅ Flag Makefile ($TOOLCHAIN_TYPE) ditambahkan"
 
+      #Experimental Feature do with your own risk !!!
       - name: "🦎 Kernel Version Spoof (kompatibel SUSFS, VINTF tetap asli)"
         if: ${{ inputs.kernelSpoofVersion != '' }}
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
@@ -2296,66 +2297,6 @@ jobs:
           # Bukti hasil akhir
           grep -nE "LINUX_COMPILE_(BY|HOST)" "$F"
 
-      - name: 🌡️ Patch thermal bind clamp
-        working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
-        run: |
-          set -euo pipefail
-          T=$(mktemp -d)
-          trap 'rm -rf "$T"' EXIT
-          cat > "$T/p.rs" <<'EOF'
-          #![forbid(unsafe_code)]
-          use std::{fs, process};
-
-          const PATH: &str = "drivers/thermal/thermal_core.c";
-          const OLD: &[u8] = b"\tif (lower > upper || upper > max_state)\n\t\treturn -EINVAL;\n";
-          const NEW: &[u8] = b"\tif (upper > max_state)\n\t\tupper = max_state;\n\tif (lower > upper)\n\t\tlower = upper;\n";
-
-          fn positions(h: &[u8], n: &[u8]) -> Vec<usize> {
-              h.windows(n.len())
-                  .enumerate()
-                  .filter(|(_, w)| *w == n)
-                  .map(|(i, _)| i)
-                  .take(2)
-                  .collect()
-          }
-
-          fn run() -> std::io::Result<i32> {
-              let src = fs::read(PATH)?;
-              match positions(&src, OLD).as_slice() {
-                  [i] => {
-                      let mut out = Vec::with_capacity(src.len() + NEW.len());
-                      out.extend_from_slice(&src[..*i]);
-                      out.extend_from_slice(NEW);
-                      out.extend_from_slice(&src[*i + OLD.len()..]);
-
-                      let tmp = format!("{PATH}.tmp");
-                      fs::write(&tmp, &out)?;
-                      fs::set_permissions(&tmp, fs::metadata(PATH)?.permissions())?;
-                      fs::rename(&tmp, PATH)?; // atomik
-                      println!("✅ Patch thermal clamp berhasil diterapkan!");
-                      Ok(0)
-                  }
-                  [] if positions(&src, NEW).len() == 1 => {
-                      println!("ℹ️ Sudah dipatch, dilewati");
-                      Ok(0)
-                  }
-                  _ => {
-                      eprintln!("❌ pattern not found / tidak unik");
-                      Ok(1)
-                  }
-              }
-          }
-
-          fn main() {
-              process::exit(run().unwrap_or_else(|e| {
-                  eprintln!("❌ {e}");
-                  1
-              }));
-          }
-          EOF
-          rustc --edition 2021 -C opt-level=0 -C debuginfo=0 "$T/p.rs" -o "$T/p"
-          "$T/p"
-
       - name: "🛡️ Guard VINTF"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         run: |
@@ -2399,7 +2340,7 @@ jobs:
           set -o pipefail
           trap 'echo "💾 Sisa disk:"; df -h / | tail -n 1' EXIT
 
-          LTO=thin \
+          LTO=full \
           BUILD_CONFIG=${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}/build.config.gki.aarch64 \
           build/build.sh -j"$(nproc --all)" 2>&1 | tee build_full.log
 
@@ -2419,8 +2360,8 @@ jobs:
           else LTO_MODE=unknown; fi
           echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
           echo "  ℹ Active LTO Mode: $LTO_MODE"
-
-          CHECK_LIST="CONFIG_LTO_CLANG_THIN CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2454,12 +2395,12 @@ jobs:
           # Tool host (resolve_btfids, dtc, dll.) pakai gcc Ubuntu; kernel tetap dikompilasi clang custom
           HOST="HOSTCC=gcc HOSTCXX=g++ HOSTLD=ld HOSTAR=ar"
           make ARCH=arm64 LLVM=1 $HOST O=out "$DEFCONFIG_NAME"
-          # samakan dengan jalur build.sh (LTO=thin)
+          # samakan dengan jalur build.sh (LTO=full)
           scripts/config --file out/.config -e LTO_CLANG_THIN -d LTO_CLANG_FULL
           make ARCH=arm64 LLVM=1 $HOST O=out olddefconfig
 
           # Pastikan config penting tidak hilang setelah resolusi dependensi
-          CHECK_LIST="CONFIG_LTO_CLANG_THIN CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2508,8 +2449,8 @@ jobs:
           # --skip_encoding_btf_enum64 tetap dipertahankan karena BTF 5.15 belum mengenal enum64.
           PAHOLE_FLAGS="--btf_gen_floats --skip_encoding_btf_enum64"
           make ARCH=arm64 LLVM=1 $HOST PAHOLE_FLAGS="$PAHOLE_FLAGS" O=out -j"$(nproc --all)" Image 2>&1 | tee "$WORK_DIR/build_full.log"
-                                  
-      - name: "🚨 Collect Error Logs (On Failure)"
+
+      - name: "🚨 Kumpulkan Log Error (Jika Gagal)"
         if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -2522,7 +2463,7 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
-      - name: "📤 Upload configuration check results"
+      - name: "📤 Upload hasil cek konfigurasi"
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -2597,7 +2538,7 @@ jobs:
         with:
           path: ./artifacts/
 
-      - name: "🧩 Kernel configuration summary"
+      - name: "🧩 Ringkasan konfigurasi kernel"
         if: needs.build-kernels.result == 'success'
         id: summary
         run: |
@@ -2640,7 +2581,7 @@ jobs:
                   }
                 }'
             fi
-
+            
             # ── LTO: mode aktif dari .config ──
             if [ -n "$LTO_INFOS" ]; then
               # shellcheck disable=SC2086
@@ -2685,14 +2626,13 @@ jobs:
                 }'
             fi
 
-            echo
             echo "📄 Info lengkap tersedia sebagai artifact \`kernel-config-info-${DATE_WIB}\`"
           } | tee "$INFO_FILE" >> "$GITHUB_STEP_SUMMARY"
 
           echo "info_file=$INFO_FILE" >> "$GITHUB_OUTPUT"
           echo "date_wib=$DATE_WIB" >> "$GITHUB_OUTPUT"
 
-      - name: "📤 Upload configuration information (single file)"
+      - name: "📤 Upload info konfigurasi (single file)"
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
@@ -2708,7 +2648,7 @@ jobs:
           set -e
 
           # Clone AnyKernel3
-          git clone --depth=1 https://github.com/HappoLaw/AnyKernel3.git -b master AnyKernel3
+          git clone --depth=1 https://github.com/Codename-riho/AnyKernel3.git -b master AnyKernel3
 
           # Copy kernel images
           find ./artifacts -name "Image.*" -exec cp {} AnyKernel3/ \;
@@ -2795,12 +2735,12 @@ jobs:
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: KernelTopaz-AK3-${{ steps.package.outputs.date_wib }}
+          name: CryoKernel-AK3-${{ steps.package.outputs.date_wib }}
           path: ${{ env.ZIP_NAME }}
           archive: false
           retention-days: 30
           if-no-files-found: error
-          
+
       - name: "📱 Send to Telegram"
         if: ${{ !cancelled() }}
         env:
