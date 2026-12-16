@@ -2718,7 +2718,7 @@ jobs:
           EOF
           
           # Create ZIP
-          DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
+          DATE_WIB=$(TZ=Europe/Kyiv date +'%Y-%m-%d')
           ZIP_NAME="KernelTopaz_AK3-${DATE_WIB}.zip"
           cd AnyKernel3
           # anykernel.sh aborts unless SHA256SUMS covers the selected image
@@ -2735,7 +2735,7 @@ jobs:
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: CryoKernel-AK3-${{ steps.package.outputs.date_wib }}
+          name: TopazKernel-AK3-${{ steps.package.outputs.date_wib }}
           path: ${{ env.ZIP_NAME }}
           archive: false
           retention-days: 30
