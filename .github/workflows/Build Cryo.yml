@@ -2523,7 +2523,7 @@ jobs:
           df -h /
                
   package-kernels:
-    name: "📦 Package Kernel ZIP"
+    name: "📦 Package Kernels"
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     needs: [build-kernels]
@@ -2641,14 +2641,14 @@ jobs:
           retention-days: 30
           if-no-files-found: error
       
-      - name: "📦 Create kernel ZIP package"
+      - name: "📦 Create release package"
         if: needs.build-kernels.result == 'success'
         id: package
         run: |
           set -e
 
           # Clone AnyKernel3
-          git clone --depth=1 https://github.com/Codename-riho/AnyKernel3.git -b master AnyKernel3
+          git clone --depth=1 https://github.com/HappoLaw/AnyKernel3.git -b master AnyKernel3
 
           # Copy kernel images
           find ./artifacts -name "Image.*" -exec cp {} AnyKernel3/ \;
