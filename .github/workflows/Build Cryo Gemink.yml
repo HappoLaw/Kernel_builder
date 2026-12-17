@@ -156,7 +156,11 @@ jobs:
           APT_LOG=$(mktemp)
           PKG0=$(dpkg-query -f '.\n' -W | wc -l)
           if ! {
-            sudo apt-get update -qq &&
+            # packages.microsoft.com answers 403 on some runners and makes `apt-get update` exit non-zero.
+            # Nothing installed below comes from it, so drop Microsoft apt sources first, then retry update.
+            sudo grep -rlsI 'packages.microsoft.com' /etc/apt/sources.list.d/ | xargs -r sudo rm -f
+            ok=0; for i in 1 2 3; do sudo apt-get update -qq && { ok=1; break; }; sleep 5; done
+            [ "$ok" = 1 ] &&
             sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o Dpkg::Use-Pty=0 \
               repo rsync aria2 bc bison libxml2-16 libxml2-dev libxml2-utils \
               build-essential ca-certificates clang cpio curl dwarves flex gawk gcc-aarch64-linux-gnu git \
