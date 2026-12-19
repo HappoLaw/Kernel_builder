@@ -2909,33 +2909,60 @@ jobs:
           DEVICE_NAME: "Redmi Note 12 4G, Redmi Note 13 4G"
           SPOOF_INPUT: ${{ inputs.kernelSpoofVersion }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TG_RICH: "true"
         run: |
           set -uo pipefail
           set +e   # notifikasi tidak boleh menggagalkan workflow
-          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_USER_ID:-}" ]; then
+          CHAT_TARGET="${TELEGRAM_USER_ID:-}"
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${CHAT_TARGET}" ]; then
             echo "::notice::Secret Telegram belum diisi, notifikasi dilewati"; exit 0
           fi
           API="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
           esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 
+          # tg_send <classic_html> <rich_html> <buttons_json>
+          # 1) Rich Message (Bot API 10.5+)  2) sendPhoto (banner)  3) sendMessage. Falls through on any error.
           tg_send() {
-            local text="$1" len resp
-            len=$(printf '%s' "$text" | sed -e 's/<[^>]*>//g' | wc -m)
-            if [ -n "${TELEGRAM_IMAGE_URL:-}" ] && [ "$len" -le 1000 ]; then
+            local classic="$1" rich="$2" buttons="${3:-[]}" markup len resp img_url
+            # the secret may hold a pasted <img src=...> tag or quotes: keep only the bare http(s) URL
+            img_url=$(printf '%s' "${TELEGRAM_IMAGE_URL:-}" | sed -n -E 's/.*(https?:\/\/[^"'"'"' <>]+).*/\1/p' | head -n1)
+            markup=$(jq -cn --argjson b "$buttons" '{inline_keyboard:$b}')
+
+            if [ "${TG_RICH:-true}" = "true" ] && [ -n "$rich" ]; then
+              # banner (TELEGRAM_IMAGE_URL) goes on top as <img>; if Telegram rejects it, retry without
+              local try img=""
+              [ -n "$img_url" ] && img="<img src=\"$(printf '%s' "$img_url" | esc)\">"
+              for try in "${img}${rich}" "$rich"; do
+                resp=$(curl -sS "$API/sendRichMessage" \
+                  --data-urlencode "chat_id=${CHAT_TARGET}" \
+                  --data-urlencode "rich_message=$(jq -cn --arg h "$try" '{html:$h,skip_entity_detection:true}')" \
+                  --data-urlencode "reply_markup=${markup}")
+                if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (rich message)"; return 0; fi
+                echo "::warning::sendRichMessage ditolak: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null)"
+                [ -n "$img" ] || break
+                img=""
+              done
+              echo "::warning::Fallback ke HTML biasa."
+            fi
+
+            len=$(printf '%s' "$classic" | sed -e 's/<[^>]*>//g' | wc -m)
+            if [ -n "$img_url" ] && [ "$len" -le 1000 ]; then
               resp=$(curl -sS "$API/sendPhoto" \
-                --data-urlencode "chat_id=${TELEGRAM_USER_ID}" \
-                --data-urlencode "photo=${TELEGRAM_IMAGE_URL}" \
-                --data-urlencode "caption=${text}" \
-                --data-urlencode "parse_mode=HTML")
-              if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram Sent (photo)"; return 0; fi
+                --data-urlencode "chat_id=${CHAT_TARGET}" \
+                --data-urlencode "photo=${img_url}" \
+                --data-urlencode "caption=${classic}" \
+                --data-urlencode "parse_mode=HTML" \
+                --data-urlencode "reply_markup=${markup}")
+              if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (foto)"; return 0; fi
               echo "::warning::sendPhoto ditolak: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null). Coba kirim teks."
             fi
             resp=$(curl -sS "$API/sendMessage" \
-              --data-urlencode "chat_id=${TELEGRAM_USER_ID}" \
+              --data-urlencode "chat_id=${CHAT_TARGET}" \
               --data-urlencode "parse_mode=HTML" \
               --data-urlencode 'link_preview_options={"is_disabled":true}' \
-              --data-urlencode "text=${text}")
-            if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram Sent (text)"; return 0; fi
+              --data-urlencode "reply_markup=${markup}" \
+              --data-urlencode "text=${classic}")
+            if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (teks)"; return 0; fi
             echo "::warning::Telegram menolak pesan: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null)"; return 1
           }
 
@@ -2979,29 +3006,42 @@ jobs:
             [ -z "$BD" ] || DATE=$(head -n1 "$BD" | tr -d '\r\n')
             [[ "$DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || DATE=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
 
-            MSG="✅ <b>Kernel Build Successful</b>
+            NOW=$(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M:%S')
+            TITLE_URL="$RUN_URL"
+            BUTTONS=$(jq -cn --arg run "$RUN_URL" \
+              '[[{text:"⬇️ Download (Artifacts)",url:$run,style:"primary"}]]')
 
-          <b>📦 Build Information:</b>
-          • Kernel: <code>Linux ${KVER_SHOW}</code>
-          • Android: <code>13-17</code>
-          • Branch: <code>GKICA</code> (android13-5.15-lts + kernel.lnx.5.15.r16-rel)
-          • Device: <code>${DEVICE_NAME}</code>
+            INFO=$(printf '%-12s : %s\n' \
+              "Kernel" "Linux ${KVER_SHOW}" \
+              "Android" "13-17" \
+              "Branch" "GKICA (android13-5.15-lts + kernel.lnx.5.15.r16-rel)" \
+              "Device" "${DEVICE_NAME}")
+            CONF=$(printf '%-12s : %s\n' \
+              "LTO" "Full + -O2 Optimization" \
+              "Tick Rate" "300 Hz" \
+              "Variant" "${VARIANT_TEXT}" \
+              "KSU Manager" "${MANAGER}" \
+              "SUSFS" "${SUSFS_TEXT}" \
+              "Droidspaces" "${DROIDSPACES_TEXT}" \
+              "Gaming Mode" "Enabled Force Push Performance" \
+              "Version" "Topaz-GKICA-${DATE}" \
+              "Build Tools" "${BUILD_TOOLS}")
 
-          <b>👾 Configuration:</b>
-          • LTO: <code>Full</code> + -02 Optimization
-          • Tick Rate: <code>300 Hz</code>
-          • Varian Build: <code>${VARIANT_TEXT}</code>
-          • KSU Manager: <code>${MANAGER}</code>
-          • SUSFS: <code>${SUSFS_TEXT}</code>
-          • Gaming Mode : <code>Enabled Force Push Performance</code>
-          • Droidspaces: <code>${DROIDSPACES_TEXT}</code>
-          • Local Version: <code>Topaz-GKICA-${DATE}</code>
-          • Build Tools: <code>${BUILD_TOOLS}</code>
+            CLASSIC="<a href=\"${TITLE_URL}\"><b>Topaz Kernel · Gemink</b></a>
+          ✅ Build successful · ${NOW}
 
-          🕐 <b>Build Date:</b> $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M:%S')
-          📦 <b>Package:</b> <code>${ZIP_NAME}</code>
-
-          🔗 <a href=\"${RUN_URL}\">Download</a>"
+          <b>BUILD INFO</b>
+          <pre><code>${INFO}</code></pre>
+          <b>CONFIGURATION</b>
+          <pre><code>${CONF}</code></pre>
+          📦 <code>${ZIP_NAME}</code>"
+            RICH="<h2><a href=\"${TITLE_URL}\">Topaz Kernel · Gemink</a></h2>
+          <p>✅ Build successful · ${NOW}</p>
+          <h3>BUILD INFO</h3>
+          <pre><code>${INFO}</code></pre>
+          <h3>CONFIGURATION</h3>
+          <pre><code>${CONF}</code></pre>
+          <p>📦 <code>${ZIP_NAME}</code></p>"
           else
             
           # ───── GAGAL ─────
@@ -3031,26 +3071,42 @@ jobs:
               [ "$JOB_STATUS"  = "success" ] || FAILED+="• <b>Package Kernels</b> → <code>lihat log job ini</code>"$'\n'
             fi
 
-            MSG="❌ <b>Kernel Build Failed</b>
+            NOW=$(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M:%S')
+            FAILED_LI=$(printf '%s' "$FAILED" | sed -e 's/^• \(.*\)$/<li>\1<\/li>/')
+            BUTTONS=$(jq -cn --arg run "$RUN_URL" '[[{text:"🔍 Build log",url:$run,style:"danger"}]]')
 
-          <b>📦 Build Information:</b>
-          • Kernel: <code>Linux ${KVER_SHOW}</code>
-          • Branch: <code>GKICA</code> (android13-5.15-lts + kernel.lnx.5.15.r16-rel)
-          • Device: <code>$(printf '%s' "$DEVICE_NAME" | esc)</code>
+            INFO=$(printf '%-12s : %s\n' \
+              "Kernel" "Linux ${KVER_SHOW}" \
+              "Branch" "GKICA (android13-5.15-lts + kernel.lnx.5.15.r16-rel)" \
+              "Device" "$(printf '%s' "$DEVICE_NAME" | esc)")
+            CONF=$(printf '%-12s : %s\n' \
+              "Variant" "${VARIANT_TEXT}" \
+              "KSU Manager" "${MANAGER}" \
+              "SUSFS" "${SUSFS_TEXT}" \
+              "Droidspaces" "${DROIDSPACES_TEXT}" \
+              "Build Tools" "${BUILD_TOOLS}")
 
-          <b>👾 Configuration:</b>
-          • Varian Build: <code>${VARIANT_TEXT}</code>
-          • KSU Manager: <code>${MANAGER}</code>
-          • SUSFS: <code>${SUSFS_TEXT}</code>
-          • Droidspaces: <code>${DROIDSPACES_TEXT}</code>
-          • Build Tools: <code>${BUILD_TOOLS}</code>
+            CLASSIC="<a href=\"${RUN_URL}\"><b>Topaz Kernel · Gemink</b></a>
+          ❌ Build failed · ${NOW}
 
-          💥 <b>Gagal di:</b>
+          <b>BUILD INFO</b>
+          <pre><code>${INFO}</code></pre>
+          <b>CONFIGURATION</b>
+          <pre><code>${CONF}</code></pre>
+          💥 <b>Failed at:</b>
           ${FAILED}
-          🕐 <b>Build Date:</b> $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M:%S')
-          🔍 Cek <a href=\"${RUN_URL}\">workflow logs</a> (artifact <code>error-logs-*</code> berisi build_full.log)"
+          Error logs: artifact <code>error-logs-*</code> (build_full.log)"
+            RICH="<h2><a href=\"${RUN_URL}\">Topaz Kernel · Gemink</a></h2>
+          <p>❌ Build failed · ${NOW}</p>
+          <h3>BUILD INFO</h3>
+          <pre><code>${INFO}</code></pre>
+          <h3>CONFIGURATION</h3>
+          <pre><code>${CONF}</code></pre>
+          <h3>FAILED AT</h3>
+          <ul>${FAILED_LI}</ul>
+          <p>Error logs: artifact <code>error-logs-*</code> (build_full.log)</p>"
           fi
 
-          tg_send "$MSG"
+          tg_send "$CLASSIC" "$RICH" "$BUTTONS"
           exit 0
           
