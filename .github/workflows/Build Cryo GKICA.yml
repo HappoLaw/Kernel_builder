@@ -2815,7 +2815,7 @@ jobs:
                   --data-urlencode "chat_id=${CHAT_TARGET}" \
                   --data-urlencode "rich_message=$(jq -cn --arg h "$try" '{html:$h,skip_entity_detection:true}')" \
                   --data-urlencode "reply_markup=${markup}")
-                if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (rich message)"; return 0; fi
+                if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram Sent (rich message)"; return 0; fi
                 echo "::warning::sendRichMessage ditolak: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null)"
                 [ -n "$img" ] || break
                 img=""
