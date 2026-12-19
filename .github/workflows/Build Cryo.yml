@@ -2753,6 +2753,7 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_USER_ID: ${{ secrets.TELEGRAM_USER_ID }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_IMAGE_URL: ${{ secrets.TELEGRAM_IMAGE_URL }}
           KERNEL_VARIANT: ${{ inputs.kernel_variant || 'all' }}
           KSU_MANAGER: ${{ inputs.ksu_manager || 'BakaSU' }}
@@ -2768,8 +2769,7 @@ jobs:
         run: |
           set -uo pipefail
           set +e   # notifikasi tidak boleh menggagalkan workflow
-          CHAT_TARGET="${TELEGRAM_USER_ID:-}"
-          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${CHAT_TARGET}" ]; then
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || { [ -z "${TELEGRAM_USER_ID:-}" ] && [ -z "${TELEGRAM_CHAT_ID:-}" ]; }; then
             echo "::notice::Secret Telegram belum diisi, notifikasi dilewati"; exit 0
           fi
           API="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
@@ -2966,6 +2966,15 @@ jobs:
           <p>Error logs: artifact <code>error-logs-*</code> (build_full.log)</p>"
           fi
 
-          tg_send "$CLASSIC" "$RICH" "$BUTTONS"
+          if [ -n "${TELEGRAM_USER_ID:-}" ]; then
+            CHAT_TARGET="$TELEGRAM_USER_ID"
+            echo "Sending Telegram notification to personal chat"
+            tg_send "$CLASSIC" "$RICH" "$BUTTONS" || echo "::warning::Personal Telegram notification failed"
+          fi
+          if [ -n "${TELEGRAM_CHAT_ID:-}" ] && [ "$TELEGRAM_CHAT_ID" != "${TELEGRAM_USER_ID:-}" ]; then
+            CHAT_TARGET="$TELEGRAM_CHAT_ID"
+            echo "Sending Telegram notification to group/channel"
+            tg_send "$CLASSIC" "$RICH" "$BUTTONS" || echo "::warning::Group Telegram notification failed"
+          fi
           exit 0
           
