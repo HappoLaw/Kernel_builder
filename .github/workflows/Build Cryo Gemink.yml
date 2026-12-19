@@ -1303,7 +1303,7 @@ jobs:
             # yang sudah di-merge. Dicoba dari yang terbaru ke yang lama; yang pertama cocok dipakai.
             #   kowsu-susfs-9c3618d: dibuat terhadap KowSU master 9c3618d (2026-11-29)
             #   kowsu-susfs-44758e1: dibuat terhadap KowSU 44758e1 (lebih lama)
-            KOWSU_PATCH_BASE="https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/${{ github.ref_name }}/.github/Patches/kowsu-susfs"
+            KOWSU_PATCH_BASE="https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/kowsu-susfs"
             KOWSU_PATCH_NAMES="kowsu-susfs-9c3618d.patch kowsu-susfs-44758e1.patch"
             KOWSU_DONE=0
             for KOWSU_NAME in $KOWSU_PATCH_NAMES; do
@@ -2989,7 +2989,7 @@ jobs:
 
           <b>👾 Configuration:</b>
           • LTO: <code>Full</code> + -02 Optimization
-          • Tick Rate: <code>250 Hz</code>
+          • Tick Rate: <code>300 Hz</code>
           • Varian Build: <code>${VARIANT_TEXT}</code>
           • KSU Manager: <code>${MANAGER}</code>
           • SUSFS: <code>${SUSFS_TEXT}</code>
