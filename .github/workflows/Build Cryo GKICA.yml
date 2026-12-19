@@ -2831,7 +2831,7 @@ jobs:
                 --data-urlencode "caption=${classic}" \
                 --data-urlencode "parse_mode=HTML" \
                 --data-urlencode "reply_markup=${markup}")
-              if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (foto)"; return 0; fi
+              if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram Sent (photo)"; return 0; fi
               echo "::warning::sendPhoto ditolak: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null). Coba kirim teks."
             fi
             resp=$(curl -sS "$API/sendMessage" \
@@ -2840,7 +2840,7 @@ jobs:
               --data-urlencode 'link_preview_options={"is_disabled":true}' \
               --data-urlencode "reply_markup=${markup}" \
               --data-urlencode "text=${classic}")
-            if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (teks)"; return 0; fi
+            if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram Sent (text)"; return 0; fi
             echo "::warning::Telegram menolak pesan: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null)"; return 1
           }
 
@@ -2891,7 +2891,7 @@ jobs:
 
             INFO=$(printf '%-12s : %s\n' \
               "Kernel"  "Linux ${KVER_SHOW}" \
-              "Android" "13-17" \
+              "Android" "13-16" \
               "Branch"  "GKICA (GKI + CLO)" \
               "Device"  "${DEVICE_NAME}")
             CONF=$(printf '%-12s : %s\n' \
