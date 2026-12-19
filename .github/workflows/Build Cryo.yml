@@ -2792,7 +2792,7 @@ jobs:
                   --data-urlencode "chat_id=${CHAT_TARGET}" \
                   --data-urlencode "rich_message=$(jq -cn --arg h "$try" '{html:$h,skip_entity_detection:true}')" \
                   --data-urlencode "reply_markup=${markup}")
-                if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (rich message)"; return 0; fi
+                if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram Sent (rich message)"; return 0; fi
                 echo "::warning::sendRichMessage ditolak: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null)"
                 [ -n "$img" ] || break
                 img=""
@@ -2808,7 +2808,7 @@ jobs:
                 --data-urlencode "caption=${classic}" \
                 --data-urlencode "parse_mode=HTML" \
                 --data-urlencode "reply_markup=${markup}")
-              if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (foto)"; return 0; fi
+              if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram Sent (photo)"; return 0; fi
               echo "::warning::sendPhoto ditolak: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null). Coba kirim teks."
             fi
             resp=$(curl -sS "$API/sendMessage" \
@@ -2817,7 +2817,7 @@ jobs:
               --data-urlencode 'link_preview_options={"is_disabled":true}' \
               --data-urlencode "reply_markup=${markup}" \
               --data-urlencode "text=${classic}")
-            if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (teks)"; return 0; fi
+            if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram Sent (text)"; return 0; fi
             echo "::warning::Telegram menolak pesan: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null)"; return 1
           }
 
