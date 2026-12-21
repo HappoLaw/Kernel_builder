@@ -1073,7 +1073,7 @@ jobs:
               DEFAULT_REF=dev
               NEED_SUSFS_PATCH=0
               ;;
-            KSUN-SUSFS)
+            KSUN-SUSFS|KernelSU-Next-pershoot)
               REPO="pershoot/KernelSU-Next"
               SETUP_BRANCH=dev-susfs
               DEFAULT_REF=dev-susfs
