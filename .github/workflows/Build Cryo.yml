@@ -472,7 +472,7 @@ jobs:
             apply_patch "$p"
             done < <(printf '%s\n' \
             "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-gki-fixup.patch" \
-            "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/0001-scripts-sign-builds.patch" \
+            "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/0001-scripts-sign-builds.patch" \
             "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-scripts-Don-t-append-and-dirty-to-localversion.patch" \
             "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-scripts-do-not-ship-full-auto_localversion.patch")
             
@@ -529,7 +529,7 @@ jobs:
       - name: "🔒 Backport fixes (CVE-2026-43499 rtmutex + glibc 2.38 host tools)"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
-          RTMUTEX_PATCH_URL: https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/${{ github.ref_name }}/.github/Patches/rtmutex/rtmutex-remove-waiter-use-waiter-task-cve-2026-43499.patch
+          RTMUTEX_PATCH_URL: https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/rtmutex/rtmutex-remove-waiter-use-waiter-task-cve-2026-43499.patch
         run: |
           set -euo pipefail
 
@@ -657,7 +657,7 @@ jobs:
       - name: "🚄 Porting BBRv3 + PLB (patch)"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
-          PATCH_URL: https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/bbrv3/bbrv3-plb-gki-clo-5_15.patch
+          PATCH_URL: https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/bbrv3/bbrv3-plb-gki-clo-5_15.patch
         run: |
           set -euo pipefail
 
@@ -1046,7 +1046,7 @@ jobs:
           set -euo pipefail
           die() { echo "::error::$*"; exit 1; }
 
-          PATCH_BASE="https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches"
+          PATCH_BASE="https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches"
           KSUN_MULTI_PATCH="$PATCH_BASE/ksun-add-more-managers-support-cryomod.patch"
           OFFICIAL_MULTI_PATCH="$PATCH_BASE/ksu-official-multi-manager.patch"
           EXTRA_PATCH_URL=""
