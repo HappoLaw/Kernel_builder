@@ -35,10 +35,12 @@ on:
         description: "Root manager for the KSU variant"
         type: choice
         options:
-          - BakaSU 
+          - BakaSU
+          - BakaSU-dev
           - KowSU
           - SukiSU-Nova+KPM
-          - KernelSU-Next-pershoot 
+          - KSUN
+          - KSUN-SUSFS
           - KernelSU-Official
         default: "BakaSU"
       ksu_ref:
@@ -114,7 +116,7 @@ jobs:
       TOOLCHAIN_TYPE: "${{ inputs.toolchain_type || 'android-tools' }}"
       DROIDSPACES_SUPPORT: "${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.droidspaces_support) != 'false' && 'true' || 'false' }}"   # mati saat schedule, ikut input saat manual
       SUSFS_SUPPORT: "${{ format('{0}', inputs.susfsSupport) == 'false' && 'false' || 'true' }}"   # bawaan: aktif
-      KSU_MANAGER: "${{ inputs.ksu_manager || 'KernelSU-Next-pershoot' }}"
+      KSU_MANAGER: "${{ inputs.ksu_manager || 'KSUN-SUSFS' }}"
       KSU_REF: "${{ inputs.ksu_ref || '' }}"
 
     steps:        
@@ -1057,6 +1059,12 @@ jobs:
               DEFAULT_REF=main
               NEED_SUSFS_PATCH=0
               ;;
+            BakaSU-dev)
+              REPO="Baka-SU/BakaSU"
+              SETUP_BRANCH=dev
+              DEFAULT_REF=dev
+              NEED_SUSFS_PATCH=0
+              ;;
             KowSU)
              REPO="KOWX712/KernelSU"
              SETUP_BRANCH=master
@@ -1072,7 +1080,13 @@ jobs:
               DEFAULT_REF=builtin
               NEED_SUSFS_PATCH=0
               ;;
-            KernelSU-Next-pershoot)
+            KSUN)
+              REPO="KernelSU-Next/KernelSU-Next"
+              SETUP_BRANCH=dev
+              DEFAULT_REF=dev
+              NEED_SUSFS_PATCH=0
+              ;;
+            KSUN-SUSFS|KernelSU-Next-pershoot)
               REPO="pershoot/KernelSU-Next"
               SETUP_BRANCH=dev-susfs
               DEFAULT_REF=dev-susfs
