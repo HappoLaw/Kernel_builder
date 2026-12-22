@@ -128,7 +128,7 @@ on:
           - "2"
           - "3"
       extraGovernor:
-        description: "Additional CPU governors (experimental)"
+        description: "Add Extra Governor Options"
         required: false
         type: choice
         default: "none"
