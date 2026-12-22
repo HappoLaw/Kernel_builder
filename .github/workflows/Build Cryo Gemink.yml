@@ -109,7 +109,7 @@ on:
           - "O3"
           - "Os"
       LtoOptimizations:
-        description: "Choose LTO (default = bawaan: android-tools Full, custom-tools Thin)"
+        description: "Choose LTO (default: android-tools Full, custom-tools Thin)"
         required: true
         type: choice
         default: "default"
@@ -118,7 +118,7 @@ on:
           - "thin"
           - "full"
       kProfilesMode:
-        description: "Kprofiles default mode (Battery = 1, Balanced = 2, Performance = 3; default = bawaan workflow)"
+        description: "Kprofiles default mode (Battery = 1, Balanced = 2, Performance = 3; default = workflow default)"
         required: false
         type: choice
         default: "default"
