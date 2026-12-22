@@ -1,5 +1,7 @@
-name: "Build Topaz-Gaming Kernel GKICA (GKI + CLO merged source)"
-  
+name: "Build Topaz-Gaming Kernel (GKI / CLO)"  
+  # Dynamic Kernel Build System setup If you find an issue,
+  # immediately fix it yourself because the dynamic setup in my branch will be fixed if it is truly successful and running optimally. 
+
 env:
   OUT_DIR: "out"
   KERNEL_VERSION: "5.15"
@@ -11,19 +13,23 @@ permissions:
   actions: read
 
 concurrency:
-  group: cryo-build-gemink-${{ github.ref }}
+  group: topaz-gaming-build-${{ github.ref }}
   cancel-in-progress: false
 
-on: 
+on:
   workflow_dispatch:
      inputs:
       kernel_variant:
-        description: "GKICA kernel variant to build (ksu / noksu / all = both)"
+        description: "Kernel variant to build (ksu/noksu x gki/clo; *-all = GKI and CLO; all = everything)"
         type: choice
         options:
           - all
-          - ksu
-          - noksu
+          - ksu-gki
+          - ksu-clo
+          - noksu-gki
+          - noksu-clo
+          - ksu-all
+          - noksu-all
         default: "all"
       ksu_manager:
         description: "Root manager for the KSU variant"
@@ -77,46 +83,40 @@ on:
         required: false
         type: string
         default: ""
-      extraGovernor:
-        description: "Select additional CPU governors"
-        required: false
-        type: choice
-        default: "reflex + vorpal"
-        options:
-          - "reflex + vorpal"
-          - "none"
                                   
 jobs:
   build-kernels:
-    name: "❄️ Build Topaz-Gaming GKICA${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }} kernel"
+    name: "❄️ Build Topaz-Gaming Kernel ${{ matrix.base == 'gki' && 'GKI' || 'CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }} kernel"
     runs-on: ubuntu-26.04
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        base: ["gkica"]
+        base: ${{ fromJSON(
+          (inputs.kernel_variant == 'ksu-gki' || inputs.kernel_variant == 'noksu-gki') && '["gki"]' ||
+          (inputs.kernel_variant == 'ksu-clo' || inputs.kernel_variant == 'noksu-clo') && '["clo"]' ||
+          '["gki","clo"]' ) }}
         ksu: ${{ fromJSON(
-          inputs.kernel_variant == 'ksu' && '["ksu"]' ||
-          inputs.kernel_variant == 'noksu' && '["noksu"]' ||
+          (inputs.kernel_variant == 'ksu-gki' || inputs.kernel_variant == 'ksu-clo' || inputs.kernel_variant == 'ksu-all') && '["ksu"]' ||
+          (inputs.kernel_variant == 'noksu-gki' || inputs.kernel_variant == 'noksu-clo' || inputs.kernel_variant == 'noksu-all') && '["noksu"]' ||
           '["ksu","noksu"]' ) }}
     env:
-      KERNEL_TAG: GKICA${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }}
+      KERNEL_TAG: ${{ matrix.base == 'gki' && 'GKI' || 'CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }}
       KERNEL_LOC_DIR: common_${{ matrix.base }}${{ matrix.ksu == 'noksu' && '_noksu' || '' }}
-      KERNEL_NAME: gkica
+      KERNEL_NAME: ${{ matrix.base == 'gki' && 'common' || 'clo' }}
       KERNEL_REPO: https://github.com/Codename-riho/Kernel_builder.git
-      KERNEL_BRANCH: GKICA
+      KERNEL_BRANCH: ${{ matrix.base == 'gki' && 'google' || 'codelinaro' }}
       DEFCONFIG_NAME: gki_defconfig
-      LOCAL_VERSION: -Topaz-GKICA
+      LOCAL_VERSION: ${{ matrix.base == 'gki' && '-Topaz-Gaming-GKI' || '-Topaz-Gaming-CLO' }}
       OUTPUT_NAME: Image.${{ matrix.base }}.${{ matrix.ksu }}
       WORK_DIR: ${{ github.workspace }}
       
       # default aman untuk schedule + manual run
-      KERNEL_VARIANT: "${{ inputs.kernel_variant || 'all' }}"   # all | ksu | noksu
+      KERNEL_VARIANT: "${{ inputs.kernel_variant || 'all' }}"   # all | ksu-gki | ksu-clo | noksu-gki | noksu-clo | ksu-all | noksu-all
       TOOLCHAIN_TYPE: "${{ inputs.toolchain_type || 'android-tools' }}"
       DROIDSPACES_SUPPORT: "${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.droidspaces_support) != 'false' && 'true' || 'false' }}"   # mati saat schedule, ikut input saat manual
       SUSFS_SUPPORT: "${{ format('{0}', inputs.susfsSupport) == 'false' && 'false' || 'true' }}"   # bawaan: aktif
-      EXTRA_GOVERNOR: "${{ inputs.extraGovernor || 'reflex + vorpal' }}"   # reflex + vorpal | none
-      KSU_MANAGER: "${{ inputs.ksu_manager || 'BakaSU' }}"
+      KSU_MANAGER: "${{ inputs.ksu_manager || 'KSUN-SUSFS' }}"
       KSU_REF: "${{ inputs.ksu_ref || '' }}"
 
     steps:        
@@ -150,7 +150,7 @@ jobs:
 
           # ── 2) Workspace ──
           mkdir -p "${{ env.KERNEL_LOC_DIR }}"
-          echo "BUILD_TIME=$(TZ=Asia/Jakarta date +'%Y-%m-%d')" >> "$GITHUB_ENV"
+          echo "BUILD_TIME=$(TZ=Europe/Kyiv date +'%Y-%m-%d')" >> "$GITHUB_ENV"
           echo "✅ Workspace siap"
 
           # ── 3) Dependensi build (log disimpan, hanya ditampilkan jika gagal) ──
@@ -471,7 +471,7 @@ jobs:
             [ -n "$p" ] || continue
             apply_patch "$p"
             done < <(printf '%s\n' \
-            "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/0001-gki-fixup.patch" \
+            "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-gki-fixup.patch" \
             "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/0001-scripts-sign-builds.patch" \
             "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-scripts-Don-t-append-and-dirty-to-localversion.patch" \
             "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-scripts-do-not-ship-full-auto_localversion.patch")
@@ -479,7 +479,6 @@ jobs:
           # Use scripts/config for safe config manipulation
           scripts/config --file "$CONFIG_FILE" \
             -e CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE \
-            -d CONFIG_CC_OPTIMIZE_FOR_SIZE \
             -e CONFIG_KALLSYMS \
             -e CONFIG_KALLSYMS_ALL \
             -e CONFIG_TCP_CONG_ADVANCED \
@@ -513,9 +512,7 @@ jobs:
             -d CONFIG_KERNEL_BZIP2 \
             -d CONFIG_KERNEL_UNCOMPRESSED \
             -e CONFIG_NO_HZ_IDLE \
-            -e CONFIG_HZ_300 \
-            -e CONFIG_KPROFILES \
-            -e CONFIG_I2C_MSM_GENI
+            -e CONFIG_KPROFILES 
           
           # Remove duplicate lines safely
           sed -i '/ZRAM_DEF_COMP_LZO/d' "$CONFIG_FILE" || true
@@ -901,130 +898,6 @@ jobs:
           warn "Inject Kprofiles gagal, dilewati. Kprofiles dinonaktifkan dan build tetap lanjut"
           exit 0
           
-      - name: "🎮 Inject Reflex and Vorpal gaming governors"
-        if: ${{ env.EXTRA_GOVERNOR == 'reflex + vorpal' }}
-        shell: bash
-        working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
-        run: |
-          set -euo pipefail
-
-          # Sumber governor (Koneko Kernel). Unduhan memakai -f supaya halaman error 404
-          # tidak tersimpan sebagai file .c, dan ukurannya dicek.
-          REFLEX_BASE="https://raw.githubusercontent.com/kusonekoworld-max/KonekoKernel-GKI/refs/heads/main/.github/actions/build-kernel/patches/reflex"
-          VORPAL_BASE="https://raw.githubusercontent.com/yougotme101/KonekoKernel-GKI/refs/heads/main/.github/actions/build-kernel/patches/vorpal"
-
-          fetch() {   # fetch <url> <tujuan>
-            curl -fsSL --retry 3 --retry-delay 2 -o "$2" "$1" \
-              || { echo "::error::Gagal mengunduh $1"; exit 1; }
-            [ -s "$2" ] || { echo "::error::File kosong: $2 (dari $1)"; exit 1; }
-          }
-
-          CONFIG_FILE="arch/arm64/configs/${{ env.DEFCONFIG_NAME }}"
-          mkdir -p kernel/sched
-
-          # ── 1) Reflex ──────────────────────────────────────────────────
-          echo "::group::⚙️ Inject Reflex Governor"
-          fetch "$REFLEX_BASE/cpufreq_reflex.c" kernel/sched/cpufreq_reflex.c
-
-          if ! grep -q "cpufreq_reflex.o" "kernel/sched/Makefile"; then
-            echo 'obj-$(CONFIG_CPU_FREQ_GOV_REFLEX) += cpufreq_reflex.o' >> "kernel/sched/Makefile"
-          fi
-
-          if ! grep -q "config CPU_FREQ_GOV_REFLEX" "drivers/cpufreq/Kconfig"; then
-            printf "\nconfig CPU_FREQ_GOV_REFLEX\n" >> "drivers/cpufreq/Kconfig"
-            printf "\ttristate \"'reflex' cpufreq governor\"\n" >> "drivers/cpufreq/Kconfig"
-            printf "\tdepends on CPU_FREQ && SMP\n" >> "drivers/cpufreq/Kconfig"
-            printf "\tselect CPU_FREQ_GOV_ATTR_SET\n" >> "drivers/cpufreq/Kconfig"
-            printf "\thelp\n" >> "drivers/cpufreq/Kconfig"
-            printf "\t  'reflex' is an advanced CPU frequency governor based on schedutil,\n" >> "drivers/cpufreq/Kconfig"
-            printf "\t  featuring idle-time accounting and PELT-complementary exponential decay.\n" >> "drivers/cpufreq/Kconfig"
-          fi
-
-          grep -q "^CONFIG_CPU_FREQ_GOV_REFLEX=" "$CONFIG_FILE" || echo "CONFIG_CPU_FREQ_GOV_REFLEX=y" >> "$CONFIG_FILE"
-          echo "::endgroup::"
-
-          # ── 2) Vorpal + kompatibilitas GKI510 ──────────────────────────
-          echo "::group::⚙️ Inject Vorpal Governor + GKI510 Compat"
-          fetch "$VORPAL_BASE/cpufreq_vorpal.c"      kernel/sched/cpufreq_vorpal.c
-          fetch "$VORPAL_BASE/rfx_gki510_compat.c"   kernel/sched/rfx_gki510_compat.c
-
-          if ! grep -q "cpufreq_vorpal.o" "kernel/sched/Makefile"; then
-            echo 'obj-$(CONFIG_CPU_FREQ_GOV_VORPAL) += cpufreq_vorpal.o' >> "kernel/sched/Makefile"
-          fi
-
-          if ! grep -q "rfx_gki510_compat.o" "kernel/sched/Makefile"; then
-            echo 'obj-y += rfx_gki510_compat.o' >> "kernel/sched/Makefile"
-          fi
-
-          if ! grep -q "config CPU_FREQ_GOV_VORPAL" "drivers/cpufreq/Kconfig"; then
-            printf "\nconfig CPU_FREQ_GOV_VORPAL\n" >> "drivers/cpufreq/Kconfig"
-            printf "\ttristate \"'vorpal' cpufreq governor\"\n" >> "drivers/cpufreq/Kconfig"
-            printf "\tdepends on CPU_FREQ && SMP\n" >> "drivers/cpufreq/Kconfig"
-            printf "\tselect CPU_FREQ_GOV_ATTR_SET\n" >> "drivers/cpufreq/Kconfig"
-            printf "\thelp\n" >> "drivers/cpufreq/Kconfig"
-            printf "\t  'vorpal' is a schedutil-based governor tuned for\n" >> "drivers/cpufreq/Kconfig"
-            printf "\t  gaming/thermal-aware dual-profile operation.\n" >> "drivers/cpufreq/Kconfig"
-          fi
-
-          grep -q "^CONFIG_CPU_FREQ_GOV_VORPAL=" "$CONFIG_FILE" || echo "CONFIG_CPU_FREQ_GOV_VORPAL=y" >> "$CONFIG_FILE"
-          echo "::endgroup::"
-
-          # ── 3) Perbaikan bug init input-handler Vorpal ─────────────────
-          echo "::group::⚙️ Fix Vorpal Input-Handler Init Bug"
-          VORPAL_C="kernel/sched/cpufreq_vorpal.c"
-
-          if ! grep -q "bool input_ok;" "$VORPAL_C"; then
-            perl -0pi -e 's{(static int __init vorpal_gov_init\(void\)\n\{\n\tint ret;\n)}{$1\tbool input_ok;\n}' "$VORPAL_C"
-          fi
-
-          if ! grep -q "input_ok = !input_register_handler" "$VORPAL_C"; then
-            perl -0pi -e 's{\tif \(input_register_handler\(&rfx_input_handler\)\)\n\t\tpr_warn\("vorpal: input handler register failed \(touch boost off\)\\n"\);}{\tinput_ok = !input_register_handler(&rfx_input_handler);\n\tif (!input_ok)\n\t\tpr_warn("vorpal: input handler register failed (touch boost off)\\n");}' "$VORPAL_C"
-          fi
-
-          if ! grep -q "if (input_ok)" "$VORPAL_C"; then
-            perl -0pi -e 's{\tret = cpufreq_register_governor\(&vorpal_gov\);\n\tif \(ret\) \{\n\t\tinput_unregister_handler\(&rfx_input_handler\);\n\t\tcancel_delayed_work_sync\(&rfx_thermal_work\);\n\t\}}{\tret = cpufreq_register_governor(&vorpal_gov);\n\tif (ret) \{\n\t\tif (input_ok)\n\t\t\tinput_unregister_handler(&rfx_input_handler);\n\t\tcancel_delayed_work_sync(&rfx_thermal_work);\n\t\}}' "$VORPAL_C"
-          fi
-
-          grep -q "bool input_ok;" "$VORPAL_C" \
-            || { echo "::error::Gagal menyuntikkan 'bool input_ok;' ke vorpal_gov_init()"; exit 1; }
-          grep -q "input_ok = !input_register_handler" "$VORPAL_C" \
-            || { echo "::error::Gagal mengubah pemanggilan input_register_handler() di vorpal_gov_init()"; exit 1; }
-          grep -q "if (input_ok)" "$VORPAL_C" \
-            || { echo "::error::Gagal menjaga input_unregister_handler() di jalur error vorpal_gov_init()"; exit 1; }
-          echo "::endgroup::"
-
-          # ── 4) Bias Gaming-Mode di fair.c ──────────────────────────────
-          echo "::group::⚙️ Inject Vorpal Gaming-Mode Bias into fair.c"
-          FAIR_C="kernel/sched/fair.c"
-
-          if ! grep -q "extern int sched_gaming_active;" "$FAIR_C"; then
-            perl -0pi -e 's{(static unsigned int normalized_sysctl_sched_latency\s*=\s*6000000ULL;)}{$1\n\nextern int sched_gaming_active;\n\n#define GAMING_VRUNTIME_STRETCH\t\t4\n}' "$FAIR_C"
-          fi
-
-          if ! grep -q "GAMING_VRUNTIME_STRETCH - 1" "$FAIR_C"; then
-            perl -0pi -e 's{(\tcurr->vruntime \+= calc_delta_fair\(delta_exec, curr\);\n)(\tupdate_min_vruntime\(cfs_rq\);\n)}{$1\n\tif (unlikely(sched_gaming_active \&\& !entity_is_task(curr))) {\n\t\tcurr->vruntime += calc_delta_fair(delta_exec * (GAMING_VRUNTIME_STRETCH - 1), curr);\n\t} else if (unlikely(sched_gaming_active \&\& entity_is_task(curr) \&\&\n\t\t\t     curr->avg.load_avg < 100)) {\n\t\tcurr->vruntime += calc_delta_fair(delta_exec, curr);\n\t}\n$2}' "$FAIR_C"
-          fi
-
-          if ! grep -q "ideal_runtime / 2" "$FAIR_C"; then
-            perl -0pi -e 's{(\tdelta_exec = curr->sum_exec_runtime - curr->prev_sum_exec_runtime;\n)(\ttrace_android_rvh_check_preempt_tick)}{$1\n\tif (unlikely(sched_gaming_active) \&\& entity_is_task(curr)) {\n\t\tstruct task_struct *p = task_of(curr);\n\n\t\tif (p->static_prio > DEFAULT_PRIO \&\n\t\t    delta_exec > ideal_runtime / 2)\n\t\t\tresched_curr(rq_of(cfs_rq));\n\t}\n\n$2}' "$FAIR_C"
-          fi
-
-          if ! grep -q "NSEC_PER_MSEC" "$FAIR_C"; then
-            perl -0pi -e 's{(\tfor_each_sched_entity\(se\) \{\n\t\tcfs_rq = cfs_rq_of\(se\);\n\n)(\t\tupdate_load_avg\(cfs_rq, se, UPDATE_TG\);\n\t\tse_update_runnable\(se\);\n\t\tupdate_cfs_group\(se\);)}{$1\t\tif (unlikely(sched_gaming_active \&\& entity_is_task(se) \&\&\n\t\t\t     task_of(se)->static_prio <= DEFAULT_PRIO))\n\t\t\tse->vruntime -= min_t(u64, se->vruntime, NSEC_PER_MSEC);\n\n$2}' "$FAIR_C"
-          fi
-
-          if ! grep -q "Gaming task isolation" "$FAIR_C"; then
-            perl -0pi -e 's{(\tdelta = rq_clock_task\(env->src_rq\) - p->se\.exec_start;\n\n)(\treturn delta < \(s64\)sysctl_sched_migration_cost;\n\}\n)}{$1\t/* Gaming task isolation */\n\tif (sched_gaming_active) {\n\t\tif (capacity_orig_of(env->dst_cpu) < capacity_orig_of(env->src_cpu) \&\&\n\t\t    task_util(p) > (capacity_orig_of(env->src_cpu) >> 3))\n\t\t\treturn 1;\n\t\treturn delta < (s64)sysctl_sched_migration_cost * 2;\n\t}\n\n$2}' "$FAIR_C"
-          fi
-
-          for MARK in "extern int sched_gaming_active;" "GAMING_VRUNTIME_STRETCH - 1" "ideal_runtime / 2" "NSEC_PER_MSEC" "Gaming task isolation"; do
-            grep -qF "$MARK" "$FAIR_C" \
-              || { echo "::error::Gagal menyuntikkan patch gaming ke fair.c, penanda hilang: $MARK"; exit 1; }
-          done
-          echo "::endgroup::"
-
-          echo "✅ Reflex + Vorpal terpasang (governor default tetap diatur oleh step walt)"
-
       - name: "🏜️📦 Add Droidspaces Support (kABI patch + GKI defconfig)"
         if: ${{ env.DROIDSPACES_SUPPORT == 'true' }}
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
@@ -1198,7 +1071,10 @@ jobs:
              NEED_SUSFS_PATCH=1   # SUSFS lewat patch khusus KowSU (kowsu-susfs)
               ;;
             SukiSU-Nova+KPM)
-              REPO="SukiSU-Nova/SukiSU-Nova"
+              REPO="SukiSU-Nova/SukiSU-Nova"   # sebelumnya SukiSU-Ultra/SukiSU-Ultra
+              # setup.sh di branch main meng-clone dari server Gitea pribadi
+              # (git.zako.shirkneko.top:20004), bukan GitHub; setup.sh di branch
+              # builtin tetap meng-clone dari GitHub, jadi pakai itu.
               SETUP_BRANCH=builtin
               DEFAULT_REF=builtin
               NEED_SUSFS_PATCH=0
@@ -1675,25 +1551,37 @@ jobs:
           echo "SUSFS4KSU @ $SUSFS_HEAD"
 
           SUSFS_KERNEL_PATCH="susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch"
-          echo "🔧 Fix Susfs Patch Failed on stat.c "
+          echo " 🔧 Fix Susfs Patch Failed on stat.c "
           # Adaptasi hunk fs/stat.c: kernel 5.15.y baru sudah punya 'if (error) goto out_path;'
-          # setelah vfs_getattr() di vfs_statx(); konteks patch SUSFS lama belum memilikinya.
-          # Patcher Rust (.github/patch/susfs_stat_fix.rs) diunduh dan dikompilasi saat build
-          if ! command -v rustc >/dev/null 2>&1; then
-            echo "ℹ️ rustc belum ada, memasang..."
-            sudo apt-get install -y -qq rustc >/dev/null \
-              || { echo "::error::rustc tidak tersedia di runner"; exit 1; }
-          fi
-          STAT_FIX_DIR="$(mktemp -d)"
-          curl -fsSL --retry 3 -o "$STAT_FIX_DIR/susfs_stat_fix.rs" \
-            "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/susfs_stat_fix.rs" \
-            || { echo "::error::Gagal mengunduh susfs_stat_fix.rs"; exit 1; }
-          rustc --edition 2021 -C opt-level=0 -C debuginfo=0 "$STAT_FIX_DIR/susfs_stat_fix.rs" -o "$STAT_FIX_DIR/susfs_stat_fix" \
-            || { echo "::error::Gagal mengompilasi patcher Rust stat.c"; exit 1; }
-          "$STAT_FIX_DIR/susfs_stat_fix" "$SUSFS_KERNEL_PATCH" fs/stat.c \
-            || { echo "::error::Patcher stat.c gagal"; exit 1; }
-          rm -rf "$STAT_FIX_DIR"
-          
+          # setelah vfs_getattr() di vfs_statx(), konteks patch SUSFS lama belum memilikinya
+          python3 - "$SUSFS_KERNEL_PATCH" <<'PYEOF'
+          import re, sys
+          pf = sys.argv[1]
+          src = open("fs/stat.c", encoding="utf-8").read()
+          m = re.search(r"static int vfs_statx\(.*?\n}\n", src, re.S)
+          if not m or not re.search(r"vfs_getattr\(&path, stat, request_mask, flags\);\n\tif \(error\)\n\t\tgoto out_path;", m.group(0)):
+              print("ℹ️ fs/stat.c: tidak perlu adaptasi SUSFS"); sys.exit(0)
+          L = open(pf, encoding="utf-8").read().split("\n")
+          s = next((i for i, l in enumerate(L) if l.startswith("diff --git a/fs/stat.c ")), None)
+          if s is None: sys.exit(0)
+          e = next((i for i in range(s + 1, len(L)) if L[i].startswith("diff --git ")), len(L))
+          T = " \terror = vfs_getattr(&path, stat, request_mask, flags);"
+          for i in range(s, e):
+              if not L[i].startswith("@@"): continue
+              j = next((k for k in range(i + 1, e) if L[k].startswith("@@")), e)
+              b = L[i + 1:j]
+              if T in b:
+                  k = b.index(T)
+                  if k + 1 < len(b) and b[k + 1].startswith("+"):
+                      b[k + 1:k + 1] = [" \tif (error)", " \t\tgoto out_path;"]
+                      a, c, d, f, t = re.match(r"@@ -(\d+),(\d+) \+(\d+),(\d+) @@(.*)", L[i]).groups()
+                      L[i] = f"@@ -{a},{int(c)+2} +{d},{int(f)+2} @@{t}"
+                      L[i + 1:j] = b
+                      open(pf, "w", encoding="utf-8").write("\n".join(L))
+                      print("🩹 fs/stat.c: hunk vfs_statx diadaptasi untuk kernel ini"); sys.exit(0)
+          print("ℹ️ fs/stat.c: hunk vfs_statx sudah sesuai / tidak ditemukan")
+          PYEOF
+
           KVER=$(awk '/^(VERSION|PATCHLEVEL|SUBLEVEL) =/{print $3}' Makefile | head -3 | paste -sd.)
           echo "🧪 Dry-run SUSFS kernel patch terhadap kernel ${KVER}..."
 
@@ -1864,6 +1752,7 @@ jobs:
           
           echo "✅ Flag Makefile ($TOOLCHAIN_TYPE) ditambahkan"
 
+      #Experimental Feature do with your own risk !!!
       - name: "🦎 Kernel Version Spoof (SUSFS compatible, original VINTF preserved)"
         if: ${{ inputs.kernelSpoofVersion != '' }}
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
@@ -2454,67 +2343,7 @@ jobs:
           fi
 
           echo "✅ Guard VINTF lolos: IPv6 NAT/Masquerade nonaktif"
-
-      - name: 🌡️ Patch thermal bind clamp
-        working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
-        run: |
-          set -euo pipefail
-          T=$(mktemp -d)
-          trap 'rm -rf "$T"' EXIT
-          cat > "$T/p.rs" <<'EOF'
-          #![forbid(unsafe_code)]
-          use std::{fs, process};
-
-          const PATH: &str = "drivers/thermal/thermal_core.c";
-          const OLD: &[u8] = b"\tif (lower > upper || upper > max_state)\n\t\treturn -EINVAL;\n";
-          const NEW: &[u8] = b"\tif (upper > max_state)\n\t\tupper = max_state;\n\tif (lower > upper)\n\t\tlower = upper;\n";
-
-          fn positions(h: &[u8], n: &[u8]) -> Vec<usize> {
-              h.windows(n.len())
-                  .enumerate()
-                  .filter(|(_, w)| *w == n)
-                  .map(|(i, _)| i)
-                  .take(2)
-                  .collect()
-          }
-
-          fn run() -> std::io::Result<i32> {
-              let src = fs::read(PATH)?;
-              match positions(&src, OLD).as_slice() {
-                  [i] => {
-                      let mut out = Vec::with_capacity(src.len() + NEW.len());
-                      out.extend_from_slice(&src[..*i]);
-                      out.extend_from_slice(NEW);
-                      out.extend_from_slice(&src[*i + OLD.len()..]);
-
-                      let tmp = format!("{PATH}.tmp");
-                      fs::write(&tmp, &out)?;
-                      fs::set_permissions(&tmp, fs::metadata(PATH)?.permissions())?;
-                      fs::rename(&tmp, PATH)?; // atomik
-                      println!("✅ Patch thermal clamp berhasil diterapkan!");
-                      Ok(0)
-                  }
-                  [] if positions(&src, NEW).len() == 1 => {
-                      println!("ℹ️ Sudah dipatch, dilewati");
-                      Ok(0)
-                  }
-                  _ => {
-                      eprintln!("❌ pattern not found / tidak unik");
-                      Ok(1)
-                  }
-              }
-          }
-
-          fn main() {
-              process::exit(run().unwrap_or_else(|e| {
-                  eprintln!("❌ {e}");
-                  1
-              }));
-          }
-          EOF
-          rustc --edition 2021 -C opt-level=0 -C debuginfo=0 "$T/p.rs" -o "$T/p"
-          "$T/p"
-                      
+                    
       - name: "🔨 Build kernel (android-tools)"
         if: ${{ env.TOOLCHAIN_TYPE == 'android-tools' }}
         working-directory: ${{ env.WORK_DIR }}
@@ -2541,7 +2370,15 @@ jobs:
           fi
           echo "Membaca $CONFIG_OUT"
 
-          CHECK_LIST="CONFIG_LTO_CLANG_FULL CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE CONFIG_KPROFILES CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          # ── Mode LTO aktif (full | thin | none) dibaca dari .config ──
+          if   grep -q '^CONFIG_LTO_CLANG_FULL=y' "$CONFIG_OUT"; then LTO_MODE=full
+          elif grep -q '^CONFIG_LTO_CLANG_THIN=y' "$CONFIG_OUT"; then LTO_MODE=thin
+          elif grep -q '^CONFIG_LTO_NONE=y'       "$CONFIG_OUT"; then LTO_MODE=none
+          else LTO_MODE=unknown; fi
+          echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
+          echo "  ℹ Active LTO Mode: $LTO_MODE"
+          
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2576,11 +2413,11 @@ jobs:
           HOST="HOSTCC=gcc HOSTCXX=g++ HOSTLD=ld HOSTAR=ar"
           make ARCH=arm64 LLVM=1 $HOST O=out "$DEFCONFIG_NAME"
           # samakan dengan jalur build.sh (LTO=full)
-          scripts/config --file out/.config -d LTO_CLANG_THIN -e LTO_CLANG_FULL
+          scripts/config --file out/.config -e LTO_CLANG_THIN -d LTO_CLANG_FULL
           make ARCH=arm64 LLVM=1 $HOST O=out olddefconfig
 
           # Pastikan config penting tidak hilang setelah resolusi dependensi
-          CHECK_LIST="CONFIG_LTO_CLANG_FULL CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE CONFIG_KPROFILES CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2589,6 +2426,14 @@ jobs:
 
           # Baca .config sekali saja: daftar semua opsi yang bernilai =y
           ENABLED=" $({ grep -E '^CONFIG_[A-Za-z0-9_]+=y$' out/.config || true; } | cut -d= -f1 | tr '\n' ' ') "
+
+          # ── Mode LTO aktif (full | thin | none) dibaca dari .config ──
+          if   grep -q '^CONFIG_LTO_CLANG_FULL=y' out/.config; then LTO_MODE=full
+          elif grep -q '^CONFIG_LTO_CLANG_THIN=y' out/.config; then LTO_MODE=thin
+          elif grep -q '^CONFIG_LTO_NONE=y'       out/.config; then LTO_MODE=none
+          else LTO_MODE=unknown; fi
+          echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
+          echo "  ℹ Active LTO Mode: $LTO_MODE"
 
           # Catat hasil (format: varian CONFIG ok|miss); dirangkum satu kali di job "Package Kernels"
           CHECK_FILE="$WORK_DIR/config_check.txt"
@@ -2621,7 +2466,7 @@ jobs:
           # --skip_encoding_btf_enum64 tetap dipertahankan karena BTF 5.15 belum mengenal enum64.
           PAHOLE_FLAGS="--btf_gen_floats --skip_encoding_btf_enum64"
           make ARCH=arm64 LLVM=1 $HOST PAHOLE_FLAGS="$PAHOLE_FLAGS" O=out -j"$(nproc --all)" Image 2>&1 | tee "$WORK_DIR/build_full.log"
-                                  
+
       - name: "🚨 Collect Error Logs (On Failure)"
         if: failure()
         uses: actions/upload-artifact@v7
@@ -2644,6 +2489,7 @@ jobs:
             ${{ env.WORK_DIR }}/config_check.txt
             ${{ env.WORK_DIR }}/ksu_info.txt
             ${{ env.WORK_DIR }}/bbr_info.txt
+            ${{ env.WORK_DIR }}/lto_info.txt
           retention-days: 1
           if-no-files-found: ignore
           
@@ -2719,8 +2565,9 @@ jobs:
           CHECKS=$(find ./artifacts -type f -name config_check.txt 2>/dev/null | sort)
           KSU_INFOS=$(find ./artifacts -type f -name ksu_info.txt 2>/dev/null | sort)
           BBR_INFOS=$(find ./artifacts -type f -name bbr_info.txt 2>/dev/null | sort)
+          LTO_INFOS=$(find ./artifacts -type f -name lto_info.txt 2>/dev/null | sort)
           INFO_FILE="kernel_config_info.md"
-          DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
+          DATE_WIB=$(TZ=Europe/Kyiv date +'%Y-%m-%d')
 
           # Satu file info konfigurasi (bukan kernel): config check + KSU + BBRv3/PLB.
           # Isi yang sama tampil di step summary dan di-upload sebagai artifact.
@@ -2751,7 +2598,15 @@ jobs:
                   }
                 }'
             fi
-
+            
+            # ── LTO: mode aktif dari .config ──
+            if [ -n "$LTO_INFOS" ]; then
+              # shellcheck disable=SC2086
+              cat $LTO_INFOS | awk '
+                { m[$2]=m[$2] (m[$2]==""?"":", ") $1 }
+                END { for (k in m) print "- ℹ️ `LTO=" k "` (" m[k] ")" }'
+            fi
+            
             # ── 2. Detail KSU (varian dengan nilai sama digabung satu baris) ──
             if [ -n "$KSU_INFOS" ]; then
               echo
@@ -2788,7 +2643,6 @@ jobs:
                 }'
             fi
 
-            echo
             echo "📄 Info lengkap tersedia sebagai artifact \`kernel-config-info-${DATE_WIB}\`"
           } | tee "$INFO_FILE" >> "$GITHUB_STEP_SUMMARY"
 
@@ -2844,14 +2698,14 @@ jobs:
           |                           ##                        |
           |                           ""                        |
           |                                                     |
-          |                T O P A Z   K E R N E L              |
+          |                 T O P A Z  K E R N E L              |
           |   -----*  Forged in the cold of Snezhnaya  *-----   |
-          |                     by KernelTopaz                  |
-          |                        F O R K                      |
+          |                    by KernelTopaz                   |
+          |                       F O R K                       |
           +--------------------- * - + - * ---------------------+
           |                                                     |
-          |  * TOPAZ AUTHORITY ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~|
-          |   • Full LTO + Tick Rate 300 HZ + -02 optimization  |
+          |  * Topaz AUTHORITY ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~|
+          |   • Full LTO + Default Tick Rate                     |
           |   • Extra TCP Congestion With BBR v3 Support        |
           |   • Seasoned Stock Kernel                           |
           |                                                     |
@@ -2877,12 +2731,12 @@ jobs:
           |               Cold. Sharp. Unyielding.              |
           |              Powered by Github Actions              |
           +--------------------- * - + - * ---------------------+
-          Installing Topaz Kernel...
+          Installing Topaz Gaming Kernel...
           EOF
           
           # Create ZIP
           DATE_WIB=$(TZ=Europe/Kyiv date +'%Y-%m-%d')
-          ZIP_NAME="TopazKernel_AK3-${DATE_WIB}.zip"
+          ZIP_NAME="TopazGaming_AK3-${DATE_WIB}.zip"
           cd AnyKernel3
           # anykernel.sh aborts unless SHA256SUMS covers the selected image
           sha256sum Image.* > SHA256SUMS
@@ -2898,12 +2752,12 @@ jobs:
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: TopazKernel-AK3-${{ steps.package.outputs.date_wib }}
+          name: TopazGaming-AK3-${{ steps.package.outputs.date_wib }}
           path: ${{ env.ZIP_NAME }}
           archive: false
           retention-days: 30
           if-no-files-found: error
-          
+
       - name: "📱 Send to Telegram"
         if: ${{ !cancelled() }}
         env:
@@ -2992,9 +2846,13 @@ jobs:
             DROIDSPACES_TEXT="Enabled Proper Working"; fi
 
           case "$KERNEL_VARIANT" in
-            ksu)   VARIANT_TEXT="KSU (GKICA)" ;;
-            noksu) VARIANT_TEXT="NoKSU (GKICA)" ;;
-            *)     VARIANT_TEXT="KSU + NoKSU (GKICA, semua varian)" ;;
+            ksu-gki)   VARIANT_TEXT="KSU (GKI)" ;;
+            ksu-clo)   VARIANT_TEXT="KSU (CLO)" ;;
+            noksu-gki) VARIANT_TEXT="NoKSU (GKI)" ;;
+            noksu-clo) VARIANT_TEXT="NoKSU (CLO)" ;;
+            ksu-all)   VARIANT_TEXT="KSU (GKI + CLO)" ;;
+            noksu-all) VARIANT_TEXT="NoKSU (GKI + CLO)" ;;
+            *)         VARIANT_TEXT="KSU + NoKSU (GKI + CLO, semua varian)" ;;
           esac
 
           MANAGER=$(printf '%s' "$KSU_MANAGER${KSU_REF:+ @ $KSU_REF}" | esc)
@@ -3018,7 +2876,7 @@ jobs:
             BD=$(find ./artifacts -type f -name build_date.txt -print -quit 2>/dev/null)
             DATE=""
             [ -z "$BD" ] || DATE=$(head -n1 "$BD" | tr -d '\r\n')
-            [[ "$DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || DATE=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
+            [[ "$DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || DATE=$(TZ=Europe/Kyiv date +'%Y-%m-%d')
 
             NOW=$(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M:%S')
             TITLE_URL="$RUN_URL"
@@ -3028,20 +2886,20 @@ jobs:
             INFO=$(printf '%-12s : %s\n' \
               "Kernel" "Linux ${KVER_SHOW}" \
               "Android" "13-17" \
-              "Branch" "GKICA (android13-5.15-lts + kernel.lnx.5.15.r16-rel)" \
+              "Branch" "android13-5.15 (GKI), kernel.lnx.5.15.r16-rel (CLO)" \
               "Device" "${DEVICE_NAME}")
             CONF=$(printf '%-12s : %s\n' \
-              "LTO" "Full + -O2 Optimization" \
-              "Tick Rate" "300 Hz" \
+              "LTO" "Full" \
+              "Tick Rate" "Default" \
+              "Images" "${IMAGES}" \
               "Variant" "${VARIANT_TEXT}" \
               "KSU Manager" "${MANAGER}" \
               "SUSFS" "${SUSFS_TEXT}" \
               "Droidspaces" "${DROIDSPACES_TEXT}" \
-              "Gaming Mode" "Enabled Force Push Performance" \
-              "Version" "Topaz-GKICA-${DATE}" \
+              "Version" "Topaz-Gaming-GKI-${DATE}, Topaz-Gaming-CLO-${DATE}" \
               "Build Tools" "${BUILD_TOOLS}")
 
-            CLASSIC="<a href=\"${TITLE_URL}\"><b>Topaz Kernel · Gemink</b></a>
+            CLASSIC="<a href=\"${TITLE_URL}\"><b>Topaz Gaming · GKI + CLO</b></a>
           ✅ Build successful · ${NOW}
 
           <b>BUILD INFO</b>
@@ -3049,7 +2907,7 @@ jobs:
           <b>CONFIGURATION</b>
           <pre><code>${CONF}</code></pre>
           📦 <code>${ZIP_NAME}</code>"
-            RICH="<h2><a href=\"${TITLE_URL}\">Topaz Kernel · Gemink</a></h2>
+            RICH="<h2><a href=\"${TITLE_URL}\">Topaz Gaming · GKI + CLO</a></h2>
           <p>✅ Build successful · ${NOW}</p>
           <h3>BUILD INFO</h3>
           <pre><code>${INFO}</code></pre>
@@ -3091,7 +2949,7 @@ jobs:
 
             INFO=$(printf '%-12s : %s\n' \
               "Kernel" "Linux ${KVER_SHOW}" \
-              "Branch" "GKICA (android13-5.15-lts + kernel.lnx.5.15.r16-rel)" \
+              "Branch" "android13-5.15-lts (GKI), kernel.lnx.5.15.r16-rel (CLO)" \
               "Device" "$(printf '%s' "$DEVICE_NAME" | esc)")
             CONF=$(printf '%-12s : %s\n' \
               "Variant" "${VARIANT_TEXT}" \
@@ -3100,7 +2958,7 @@ jobs:
               "Droidspaces" "${DROIDSPACES_TEXT}" \
               "Build Tools" "${BUILD_TOOLS}")
 
-            CLASSIC="<a href=\"${RUN_URL}\"><b>Topaz Kernel · Gemink</b></a>
+            CLASSIC="<a href=\"${RUN_URL}\"><b>Topaz Gaming · GKI + CLO</b></a>
           ❌ Build failed · ${NOW}
 
           <b>BUILD INFO</b>
@@ -3110,7 +2968,7 @@ jobs:
           💥 <b>Failed at:</b>
           ${FAILED}
           Error logs: artifact <code>error-logs-*</code> (build_full.log)"
-            RICH="<h2><a href=\"${RUN_URL}\">Topaz Kernel · Gemink</a></h2>
+            RICH="<h2><a href=\"${RUN_URL}\">Topaz Gaming · GKI + CLO</a></h2>
           <p>❌ Build failed · ${NOW}</p>
           <h3>BUILD INFO</h3>
           <pre><code>${INFO}</code></pre>
