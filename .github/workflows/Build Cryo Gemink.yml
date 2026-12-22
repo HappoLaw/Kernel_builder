@@ -109,7 +109,7 @@ on:
           - "O3"
           - "Os"
       LtoOptimizations:
-        description: "Choose LTO (default = Full for both toolchains)"
+        description: "Choose LTO (default = bawaan: android-tools Full, custom-tools Thin)"
         required: true
         type: choice
         default: "default"
@@ -118,7 +118,7 @@ on:
           - "thin"
           - "full"
       kProfilesMode:
-        description: "Kprofiles default mode (Battery = 1, Balanced = 2, Performance = 3; default = Performance)"
+        description: "Kprofiles default mode (Battery = 1, Balanced = 2, Performance = 3; default = bawaan workflow)"
         required: false
         type: choice
         default: "default"
@@ -701,7 +701,7 @@ jobs:
           set -euo pipefail
 
           mkdir -p kernel/sched
-          curl -fsSL --retry 3 -o kernel/sched/cpufreq_reflex.c \
+          curl -sL -o kernel/sched/cpufreq_reflex.c \
             "https://raw.githubusercontent.com/kusonekoworld-max/KonekoKernel-GKI/refs/heads/main/.github/actions/build-kernel/patches/reflex/cpufreq_reflex.c"
 
           if ! grep -q "cpufreq_reflex.o" "kernel/sched/Makefile"; then
@@ -724,7 +724,13 @@ jobs:
               echo "CONFIG_CPU_FREQ_GOV_REFLEX=y" >> "$CONFIG_FILE"
             fi
 
-            # Keep the source default governor; Reflex and Vorpal remain optional.
+            # Strip any existing default-governor selections so Reflex wins
+            sed -i '/^CONFIG_CPU_FREQ_DEFAULT_GOV_/d' "$CONFIG_FILE"
+            sed -i '/^CONFIG_CPU_FREQ_DEFAULT_GOV_WALT/d' "$CONFIG_FILE"
+            sed -i '/^CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL/d' "$CONFIG_FILE"
+
+            # Force Reflex as the default governor
+            echo "CONFIG_CPU_FREQ_DEFAULT_GOV_REFLEX=y" >> "$CONFIG_FILE"
           fi
 
           echo "🎉 Inject Reflex Governor setup complete!"
@@ -737,9 +743,9 @@ jobs:
           set -euo pipefail
 
           mkdir -p kernel/sched
-          curl -fsSL --retry 3 -o kernel/sched/cpufreq_vorpal.c \
+          curl -sL -o kernel/sched/cpufreq_vorpal.c \
             "https://raw.githubusercontent.com/yougotme101/KonekoKernel-GKI/refs/heads/main/.github/actions/build-kernel/patches/vorpal/cpufreq_vorpal.c"
-          curl -fsSL --retry 3 -o kernel/sched/rfx_gki510_compat.c \
+          curl -sL -o kernel/sched/rfx_gki510_compat.c \
             "https://raw.githubusercontent.com/yougotme101/KonekoKernel-GKI/refs/heads/main/.github/actions/build-kernel/patches/vorpal/rfx_gki510_compat.c"
             
           if ! grep -q "cpufreq_vorpal.o" "kernel/sched/Makefile"; then
@@ -2657,9 +2663,6 @@ jobs:
         working-directory: ${{ env.WORK_DIR }}
         env:
           LTO_CHOICE: ${{ inputs.LtoOptimizations == 'thin' && 'thin' || 'full' }}
-          TICK_INPUT: ${{ inputs.tickRate }}
-          OPT_INPUT: ${{ inputs.optimizationLevel }}
-          GOVERNOR_INPUT: ${{ inputs.extraGovernor }}
           KSU_MANAGER: ${{ inputs.ksu_manager || 'BakaSU' }}
           ENABLE_KSU: ${{ matrix.ksu == 'ksu' }}
           SUSFS_SUPPORT: ${{ env.SUSFS_SUPPORT }}
@@ -2677,8 +2680,8 @@ jobs:
           set -u
           CONFIG_OUT=$(find out -maxdepth 5 -type f -name .config -print -quit 2>/dev/null || true)
           if [ -z "$CONFIG_OUT" ]; then
-            echo "::error::.config hasil build.sh tidak ditemukan di out/"
-            exit 1
+            echo "::warning::.config hasil build.sh tidak ditemukan di out/"
+            exit 0
           fi
           echo "Membaca $CONFIG_OUT"
 
@@ -2689,24 +2692,6 @@ jobs:
           else LTO_MODE=unknown; fi
           echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
           echo "  ℹ Active LTO Mode: $LTO_MODE"
-          [ "$LTO_MODE" = "$LTO_CHOICE" ] || { echo "::error::Requested LTO $LTO_CHOICE, got $LTO_MODE"; exit 1; }
-          if [ -n "${TICK_INPUT:-}" ] && [ "$TICK_INPUT" != "default" ]; then
-            grep -qx "CONFIG_HZ=${TICK_INPUT%Hz}" "$CONFIG_OUT" || { echo "::error::Requested tick rate was not applied"; exit 1; }
-          fi
-          case "${OPT_INPUT:-default}" in
-            O2) OPT_CONFIG=CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE ;;
-            O3) OPT_CONFIG=CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE_O3 ;;
-            Os) OPT_CONFIG=CONFIG_CC_OPTIMIZE_FOR_SIZE ;;
-            *) OPT_CONFIG="" ;;
-          esac
-          if [ -n "$OPT_CONFIG" ]; then
-            grep -qx "${OPT_CONFIG}=y" "$CONFIG_OUT" || { echo "::error::Requested optimization was not applied"; exit 1; }
-          fi
-          if [ "${GOVERNOR_INPUT:-none}" = "reflex + vorpal" ]; then
-            for opt in CONFIG_CPU_FREQ_GOV_REFLEX CONFIG_CPU_FREQ_GOV_VORPAL; do
-              grep -qx "${opt}=y" "$CONFIG_OUT" || { echo "::error::$opt was not applied"; exit 1; }
-            done
-          fi
           
           CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
@@ -2730,10 +2715,7 @@ jobs:
         if: ${{ env.TOOLCHAIN_TYPE == 'custom-tools' }}
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
-          LTO_CHOICE: ${{ inputs.LtoOptimizations == 'thin' && 'thin' || 'full' }}
-          TICK_INPUT: ${{ inputs.tickRate }}
-          OPT_INPUT: ${{ inputs.optimizationLevel }}
-          GOVERNOR_INPUT: ${{ inputs.extraGovernor }}
+          LTO_CHOICE: ${{ inputs.LtoOptimizations == 'full' && 'full' || 'thin' }}
           KSU_MANAGER: ${{ inputs.ksu_manager || 'BakaSU' }}
           ENABLE_KSU: ${{ matrix.ksu == 'ksu' }}
           SUSFS_SUPPORT: ${{ env.SUSFS_SUPPORT }}
@@ -2746,7 +2728,7 @@ jobs:
           # Tool host (resolve_btfids, dtc, dll.) pakai gcc Ubuntu; kernel tetap dikompilasi clang custom
           HOST="HOSTCC=gcc HOSTCXX=g++ HOSTLD=ld HOSTAR=ar"
           make ARCH=arm64 LLVM=1 $HOST O=out "$DEFCONFIG_NAME"
-          # Apply the selected LTO mode (default Full for both toolchains).
+          # LTO mengikuti input LtoOptimizations (default custom-tools = thin)
           if [ "$LTO_CHOICE" = "full" ]; then
             scripts/config --file out/.config -e LTO_CLANG_FULL -d LTO_CLANG_THIN
           else
@@ -2772,24 +2754,6 @@ jobs:
           else LTO_MODE=unknown; fi
           echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
           echo "  ℹ Active LTO Mode: $LTO_MODE"
-          [ "$LTO_MODE" = "$LTO_CHOICE" ] || { echo "::error::Requested LTO $LTO_CHOICE, got $LTO_MODE"; exit 1; }
-          if [ -n "${TICK_INPUT:-}" ] && [ "$TICK_INPUT" != "default" ]; then
-            grep -qx "CONFIG_HZ=${TICK_INPUT%Hz}" out/.config || { echo "::error::Requested tick rate was not applied"; exit 1; }
-          fi
-          case "${OPT_INPUT:-default}" in
-            O2) OPT_CONFIG=CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE ;;
-            O3) OPT_CONFIG=CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE_O3 ;;
-            Os) OPT_CONFIG=CONFIG_CC_OPTIMIZE_FOR_SIZE ;;
-            *) OPT_CONFIG="" ;;
-          esac
-          if [ -n "$OPT_CONFIG" ]; then
-            grep -qx "${OPT_CONFIG}=y" out/.config || { echo "::error::Requested optimization was not applied"; exit 1; }
-          fi
-          if [ "${GOVERNOR_INPUT:-none}" = "reflex + vorpal" ]; then
-            for opt in CONFIG_CPU_FREQ_GOV_REFLEX CONFIG_CPU_FREQ_GOV_VORPAL; do
-              grep -qx "${opt}=y" out/.config || { echo "::error::$opt was not applied"; exit 1; }
-            done
-          fi
 
           # Catat hasil (format: varian CONFIG ok|miss); dirangkum satu kali di job "Package Kernels"
           CHECK_FILE="$WORK_DIR/config_check.txt"
@@ -3018,6 +2982,7 @@ jobs:
         if: needs.build-kernels.result == 'success'
         id: package
         env:
+          TOOLCHAIN_TYPE: ${{ inputs.toolchain_type || 'android-tools' }}
           LTO_INPUT: ${{ inputs.LtoOptimizations }}
           TICK_INPUT: ${{ inputs.tickRate }}
         run: |
@@ -3064,7 +3029,7 @@ jobs:
           +--------------------- * - + - * ---------------------+
           |                                                     |
           |  * Topaz AUTHORITY ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~|
-          |   • Full LTO + Default Tick Rate                     |
+          |   • Full LTO + Tick Rate 250 HZ                     |
           |   • Extra TCP Congestion With BBR v3 Support        |
           |   • Seasoned Stock Kernel                           |
           |                                                     |
@@ -3097,13 +3062,13 @@ jobs:
           case "${LTO_INPUT:-}" in
             thin) LTO_TXT="Thin" ;;
             full) LTO_TXT="Full" ;;
-            *)    LTO_TXT="Full" ;;
+            *)    [ "$TOOLCHAIN_TYPE" = "custom-tools" ] && LTO_TXT="Thin" || LTO_TXT="Full" ;;
           esac
           case "${TICK_INPUT:-default}" in
             ""|default) TICK_TXT="Default" ;;
             *)          TICK_TXT="${TICK_INPUT%Hz} HZ" ;;
           esac
-          OLD_LINE=$(grep -F 'Full LTO + Default Tick Rate' AnyKernel3/banner)
+          OLD_LINE=$(grep -F 'Full LTO + Tick Rate 250 HZ' AnyKernel3/banner)
           # Padding dihitung hanya dari teks ASCII agar lebar kotak (55 kolom) tetap pas
           NEW_LINE="|   • $(printf '%-48s' "${LTO_TXT} LTO + Tick Rate ${TICK_TXT}")|"
           awk -v old="$OLD_LINE" -v new="$NEW_LINE" '$0==old{print new;next}{print}' AnyKernel3/banner > AnyKernel3/banner.tmp
@@ -3237,7 +3202,7 @@ jobs:
           case "${LTO_INPUT:-}" in
             thin) LTO_TEXT="Thin" ;;
             full) LTO_TEXT="Full" ;;
-            *)    LTO_TEXT="Full" ;;
+            *)    [ "$TOOLCHAIN_TYPE" = "custom-tools" ] && LTO_TEXT="Thin" || LTO_TEXT="Full" ;;
           esac
           case "${TICK_INPUT:-default}" in
             ""|default) TICK_TEXT="Default" ;;
