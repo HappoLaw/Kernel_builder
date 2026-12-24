@@ -474,11 +474,13 @@ jobs:
             "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-gki-fixup.patch" \
             "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/0001-scripts-sign-builds.patch" \
             "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-scripts-Don-t-append-and-dirty-to-localversion.patch" \
-            "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-scripts-do-not-ship-full-auto_localversion.patch")
+            "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-scripts-do-not-ship-full-auto_localversion.patch" \
+            "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/unicode_bypass_fix_6.1-.patch" \
+            "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/gki_ptrace.patch" \
+            "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/boefflaWLB.patch")
             
           # Use scripts/config for safe config manipulation
           scripts/config --file "$CONFIG_FILE" \
-            -e CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE \
             -e CONFIG_KALLSYMS \
             -e CONFIG_KALLSYMS_ALL \
             -e CONFIG_TCP_CONG_ADVANCED \
