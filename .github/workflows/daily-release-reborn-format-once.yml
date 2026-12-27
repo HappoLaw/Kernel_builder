@@ -1,0 +1,70 @@
+name: Format Daily release description (one time)
+on:
+  push:
+    branches: [Builders]
+    paths:
+      - '.github/workflows/daily-release-reborn-format-once.yml'
+permissions:
+  contents: write
+jobs:
+  update-release:
+    if: "github.repository == 'HappoLaw/Kernel_builder' && github.event.head_commit.message == 'ci(daily): format release description like Reborn'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Format existing Daily release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: TopazKernelDaily
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body > "$RUNNER_TEMP/release-current.json"
+          python3 - <<'PY'
+          import json, os, pathlib
+          directory = pathlib.Path(os.environ["RUNNER_TEMP"])
+          current = json.loads((directory / "release-current.json").read_text())["body"]
+          expected = "<img width=\"736\" height=\"414\" alt=\"65eeff4c209bf9c7badcd8a688136363\" src=\"https://github.com/user-attachments/assets/58e8fba2-de50-4dee-be49-2d4c1d6b81e3\" />\n\n## ❄️ TOPAZ KERNEL — DAILY EDITION\n\nA Linux 5.15 kernel for everyday use, with GKI and CLO builds and a choice of root or clean variants.\n\n**Variants**\n- `GKI` — based on Google's Android GKI source.\n- `CLO` — based on CodeLinaro's kernel source.\n- `KSU` — includes the selected root driver.\n- `NoKSU` — kernel without built-in root.\n\n**Target devices**\n- Redmi Note 12 4G / NFC (topaz / tapas)\n- Redmi Note 13 4G / NFC (sapphire / sapphiren)\n\n**Android:** 13–17 (installer-supported range; compatibility depends on the ROM and device).\n\n**Features**\n- 250 Hz tick rate\n- LTO optimization (depends on the selected toolchain)\n- AOSP Clang r614150 or custom Clang\n- BBRv3 + PLB TCP congestion control\n- Kprofiles (default mode: 0)\n- Baseband Guard (BBG) and NoMount\n- Optional SUSFS and Droidspaces integration\n- AnyKernel3 installer with SHA-256 image verification\n\n**Root managers (KSU builds)**\n- KernelSU-Next with SUSFS (default), KernelSU Official, BakaSU / BakaSU-dev, KowSU and SukiSU-Nova + KPM\n- The actual manager and optional features depend on the individual build configuration.\n\n**Changelog — Initial Release**\n- Daily GKI / CLO build matrix with KSU and NoKSU variants\n- Updated patch integration and removed forced performance optimizations\n- Improved kernel packaging and configuration reporting\n\n**Installation & notes**\n- Back up your original boot image before flashing.\n- Use a compatible custom recovery or kernel flasher and select the correct variant.\n- Verify compatibility with your device and ROM; report issues with logs.\n- Flash at your own risk. Not every device / Android combination has been tested.\n\n**Credits**\n- [Codename-riho](https://github.com/Codename-riho/Kernel_builder) — upstream Cryo Kernel builder\n- [Google AOSP](https://android.googlesource.com/kernel/common/) and CodeLinaro — kernel sources\n- [osm0sis](https://github.com/osm0sis/AnyKernel3) — AnyKernel3\n- All kernel, root manager and patch contributors\n\n**Source:** [HappoLaw/Kernel_builder](https://github.com/HappoLaw/Kernel_builder)"
+          if current.strip() != expected:
+              raise SystemExit("Release description changed; refusing to overwrite it.")
+          PY
+          cat > "$RUNNER_TEMP/release-description.md" <<'RELEASE_NOTES'
+          <img width="736" height="414" alt="65eeff4c209bf9c7badcd8a688136363" src="https://github.com/user-attachments/assets/58e8fba2-de50-4dee-be49-2d4c1d6b81e3" />
+          
+          # ❄️ Topaz Kernel Daily
+          
+          **⚠️ Warning: Flashing Custom Kernels**
+          
+          > Installing a custom kernel may **void your warranty**, cause **boot loops**, or leave your device unusable. Back up your data, check **compatibility with your device and ROM**, and proceed at your own risk.
+          
+          **Supported Device:**
+          - Redmi Note 12 4G / NFC (topaz/tapas)
+          - Redmi Note 13 4G / NFC (sapphire/sapphiren, compatibility may vary)
+          
+          **Supported Android Version:**
+          - 13-17 (compatibility depends on the device and ROM)
+          
+          **Changelogs:**
+          ```
+          # Version: R1 2026-12-27 #
+          - Full LTO (AOSP) / Thin LTO (custom) + Tick rate 250 Hz
+          - Linux 5.15.227 (GKI) / 5.15.206 (CLO) in last verified build
+          - android13-5.15-lts (GKI) and kernel.lnx.5.15.r16-rel (CLO)
+          - GKI / CLO with KSU and NoKSU variants
+          - BBRv3 + PLB TCP congestion control
+          - NoMount + BBG Support
+          - Optional SUSFS and kernel version spoofing
+          - KSUN-SUSFS (default) + selectable KSU variants
+          - Kprofiles support (default mode 0)
+          - Optional Droidspaces support
+          - Compiled using Clang r614150 or custom Clang
+          - AnyKernel3 SHA-256 checksum
+          - Updated Daily patches and removed forced performance optimization
+          - Automatic ZIP upload to TopazKernelDaily
+          ```
+          **Notes:**
+          > Back up your original boot.img before flashing! If you encounter an issue, report it with logs. Android 17 and Redmi Note 13 compatibility may vary.
+          
+          Based on [Cryo Kernel by Codename-riho](https://github.com/Codename-riho/Kernel_builder).
+          RELEASE_NOTES
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-description.md"
