@@ -1,0 +1,65 @@
+name: Shorten Daily release changelog (one time)
+on:
+  push:
+    branches: [Builders]
+    paths:
+      - '.github/workflows/daily-release-changelog-once.yml'
+permissions:
+  contents: write
+jobs:
+  update-release:
+    if: "github.repository == 'HappoLaw/Kernel_builder' && github.event.head_commit.message == 'ci(daily): shorten release changelog'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Replace only the Daily release changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: TopazKernelDaily
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body > "$RUNNER_TEMP/release-current.json"
+          python3 - <<'PY'
+          import json, os, pathlib
+          directory = pathlib.Path(os.environ["RUNNER_TEMP"])
+          current = json.loads((directory / "release-current.json").read_text())["body"]
+          expected = "<img width=\"736\" height=\"414\" alt=\"65eeff4c209bf9c7badcd8a688136363\" src=\"https://github.com/user-attachments/assets/58e8fba2-de50-4dee-be49-2d4c1d6b81e3\" />\n\n# ❄️ Topaz Kernel Daily\n\n**⚠️ Warning: Flashing Custom Kernels**\n\n> Installing a custom kernel may **void your warranty**, cause **boot loops**, or leave your device unusable. Back up your data, check **compatibility with your device and ROM**, and proceed at your own risk.\n\n**Supported Device:**\n- Redmi Note 12 4G / NFC (topaz/tapas)\n- Redmi Note 13 4G / NFC (sapphire/sapphiren, compatibility may vary)\n\n**Supported Android Version:**\n- 13-17 (compatibility depends on the device and ROM)\n\n**Changelogs:**\n```\n# Version: R1 2026-12-27 #\n- Full LTO (AOSP) / Thin LTO (custom) + Tick rate 250 Hz\n- Linux 5.15.227 (GKI) / 5.15.206 (CLO) in last verified build\n- android13-5.15-lts (GKI) and kernel.lnx.5.15.r16-rel (CLO)\n- GKI / CLO with KSU and NoKSU variants\n- BBRv3 + PLB TCP congestion control\n- NoMount + BBG Support\n- Optional SUSFS and kernel version spoofing\n- KSUN-SUSFS (default) + selectable KSU variants\n- Kprofiles support (default mode 0)\n- Optional Droidspaces support\n- Compiled using Clang r614150 or custom Clang\n- AnyKernel3 SHA-256 checksum\n- Updated Daily patches and removed forced performance optimization\n- Automatic ZIP upload to TopazKernelDaily\n```\n**Notes:**\n> Back up your original boot.img before flashing! If you encounter an issue, report it with logs. Android 17 and Redmi Note 13 compatibility may vary.\n\nBased on [Cryo Kernel by Codename-riho](https://github.com/Codename-riho/Kernel_builder)."
+          if current.strip() != expected:
+              raise SystemExit("Release description changed; refusing to overwrite it.")
+          PY
+          cat > "$RUNNER_TEMP/release-description.md" <<'RELEASE_NOTES'
+          <img width="736" height="414" alt="65eeff4c209bf9c7badcd8a688136363" src="https://github.com/user-attachments/assets/58e8fba2-de50-4dee-be49-2d4c1d6b81e3" />
+          
+          # ❄️ Topaz Kernel Daily
+          
+          **⚠️ Warning: Flashing Custom Kernels**
+          
+          > Installing a custom kernel may **void your warranty**, cause **boot loops**, or leave your device unusable. Back up your data, check **compatibility with your device and ROM**, and proceed at your own risk.
+          
+          **Supported Device:**
+          - Redmi Note 12 4G / NFC (topaz/tapas)
+          - Redmi Note 13 4G / NFC (sapphire/sapphiren, compatibility may vary)
+          
+          **Supported Android Version:**
+          - 13-17 (compatibility depends on the device and ROM)
+          
+          **Changelogs:**
+          ```
+          # Version: R1 2026-12-27 #
+          - Tick rate 250 Hz
+          - GKI + CLO (KSU / NoKSU)
+          - BakaSU-dev
+          - SUSFS v2.4.0
+          - Droidspaces support
+          - NoMount + BBG Support
+          - BBRv3 + PLB
+          - Kprofiles (default mode 0)
+          - Compiled using GreenForce Clang
+          ```
+          **Notes:**
+          > Back up your original boot.img before flashing! If you encounter an issue, report it with logs. Android 17 and Redmi Note 13 compatibility may vary.
+          
+          Based on [Cryo Kernel by Codename-riho](https://github.com/Codename-riho/Kernel_builder).
+          RELEASE_NOTES
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-description.md"
