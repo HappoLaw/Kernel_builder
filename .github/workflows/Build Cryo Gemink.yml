@@ -42,7 +42,7 @@ on:
           - KSUN
           - KSUN-SUSFS
           - KernelSU-Official
-        default: "BakaSU"
+        default: "KSUN-SUSFS"
       ksu_ref:
         description: "Optional: manager branch/tag (empty = manager default)"
         required: false
@@ -168,7 +168,7 @@ jobs:
       TOOLCHAIN_TYPE: "${{ inputs.toolchain_type || 'android-tools' }}"
       DROIDSPACES_SUPPORT: "${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.droidspaces_support) != 'false' && 'true' || 'false' }}"   # mati saat schedule, ikut input saat manual
       SUSFS_SUPPORT: "${{ format('{0}', inputs.susfsSupport) == 'false' && 'false' || 'true' }}"   # bawaan: aktif
-      KSU_MANAGER: "${{ inputs.ksu_manager || 'BakaSU' }}"
+      KSU_MANAGER: "${{ inputs.ksu_manager || 'KSUN-SUSFS' }}"
       KSU_REF: "${{ inputs.ksu_ref || '' }}"
 
     steps:        
@@ -1348,7 +1348,7 @@ jobs:
           [ -e fs/nomount ] || { echo "::error::fs/nomount tidak terbentuk"; exit 1; }
           echo "✅ BBG & NoMount terpasang"
       
-      - name: "⚔️ Setup Ksu Variant (${{ inputs.ksu_manager || 'BakaSU' }})"
+      - name: "⚔️ Setup Ksu Variant (${{ inputs.ksu_manager || 'KSUN-SUSFS' }})"
         if: matrix.ksu == 'ksu'
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
@@ -1483,7 +1483,7 @@ jobs:
         if: matrix.ksu == 'ksu'
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
-          KSU_MANAGER: ${{ inputs.ksu_manager || 'BakaSU' }}
+          KSU_MANAGER: ${{ inputs.ksu_manager || 'KSUN-SUSFS' }}
           DEFCONFIG_NAME: ${{ env.DEFCONFIG_NAME }}
           VARIANT_NAME: ${{ env.KERNEL_TAG }}
           SUSFS_BRANCH: gki-android13-5.15
@@ -2663,7 +2663,7 @@ jobs:
         working-directory: ${{ env.WORK_DIR }}
         env:
           LTO_CHOICE: ${{ inputs.LtoOptimizations == 'thin' && 'thin' || 'full' }}
-          KSU_MANAGER: ${{ inputs.ksu_manager || 'BakaSU' }}
+          KSU_MANAGER: ${{ inputs.ksu_manager || 'KSUN-SUSFS' }}
           ENABLE_KSU: ${{ matrix.ksu == 'ksu' }}
           SUSFS_SUPPORT: ${{ env.SUSFS_SUPPORT }}
           VARIANT_NAME: ${{ env.KERNEL_TAG }}
@@ -2716,7 +2716,7 @@ jobs:
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
           LTO_CHOICE: ${{ inputs.LtoOptimizations == 'full' && 'full' || 'thin' }}
-          KSU_MANAGER: ${{ inputs.ksu_manager || 'BakaSU' }}
+          KSU_MANAGER: ${{ inputs.ksu_manager || 'KSUN-SUSFS' }}
           ENABLE_KSU: ${{ matrix.ksu == 'ksu' }}
           SUSFS_SUPPORT: ${{ env.SUSFS_SUPPORT }}
           VARIANT_NAME: ${{ env.KERNEL_TAG }}
@@ -3109,7 +3109,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_IMAGE_URL: ${{ secrets.TELEGRAM_IMAGE_URL }}
           KERNEL_VARIANT: ${{ inputs.kernel_variant || 'all' }}
-          KSU_MANAGER: ${{ inputs.ksu_manager || 'BakaSU' }}
+          KSU_MANAGER: ${{ inputs.ksu_manager || 'KSUN-SUSFS' }}
           KSU_REF: ${{ inputs.ksu_ref }}
           SUSFS_SUPPORT: ${{ format('{0}', inputs.susfsSupport) == 'false' && 'false' || 'true' }}
           DROIDSPACES_SUPPORT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.droidspaces_support) != 'false' && 'true' || 'false' }}
