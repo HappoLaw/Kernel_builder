@@ -2866,7 +2866,7 @@ jobs:
     needs: [build-kernels]
     if: ${{ !cancelled() }}
     permissions:
-      contents: read
+      contents: write
       actions: read
     steps:
       - name: "📥 Download kernel artifacts"
@@ -3098,6 +3098,17 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      - name: "⬆️ Upload to GitHub Release"
+        id: release
+        if: ${{ success() && needs.build-kernels.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'HappoLaw/Kernel_builder' && github.ref == 'refs/heads/Builders' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: TopazKernel-Gaming
+        run: |
+          set -euo pipefail
+          test -s "$ZIP_NAME"
+          gh release upload "$RELEASE_TAG" "$ZIP_NAME" --repo "$GITHUB_REPOSITORY" --clobber
+
       - name: "📱 Send to Telegram"
         if: ${{ !cancelled() }}
         env:
@@ -3120,6 +3131,8 @@ jobs:
           LTO_INPUT: ${{ inputs.LtoOptimizations }}
           TICK_INPUT: ${{ inputs.tickRate }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RELEASE_TAG: TopazKernel-Gaming
+          RELEASE_OUTCOME: ${{ steps.release.outcome }}
           TG_RICH: "true"
         run: |
           set -uo pipefail
@@ -3231,9 +3244,19 @@ jobs:
             [[ "$DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || DATE=$(TZ=Europe/Kyiv date +'%Y-%m-%d')
 
             NOW=$(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M:%S')
-            TITLE_URL="$RUN_URL"
-            BUTTONS=$(jq -cn --arg run "$RUN_URL" \
-              '[[{text:"⬇️ Download (Artifacts)",url:$run,style:"primary"}]]')
+            if [ "${RELEASE_OUTCOME:-}" = "success" ]; then
+              REL_BASE="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases"
+              DL_URL="${REL_BASE}/download/${RELEASE_TAG}/${ZIP_NAME}"
+              REL_URL="${REL_BASE}/tag/${RELEASE_TAG}"
+              TITLE_URL="$REL_URL"
+              BUTTONS=$(jq -cn --arg dl "$DL_URL" --arg rel "$REL_URL" --arg run "$RUN_URL" \
+                '[[{text:"⬇️ Download ZIP",url:$dl,style:"primary"}],
+                  [{text:"🏷 Release",url:$rel},{text:"🔍 Build log",url:$run}]]')
+            else
+              TITLE_URL="$RUN_URL"
+              BUTTONS=$(jq -cn --arg run "$RUN_URL" \
+                '[[{text:"⬇️ Download (Artifacts)",url:$run,style:"primary"}]]')
+            fi
 
             INFO=$(printf '%-12s : %s\n' \
               "Kernel" "Linux ${KVER_SHOW}" \
