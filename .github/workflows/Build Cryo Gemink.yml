@@ -699,16 +699,16 @@ jobs:
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
           DEFCONFIG: ${{ env.DEFCONFIG_NAME }}
-          # Sources are pinned to commits and SHA-256 hashes to prevent upstream changes
-          # from silently changing (or breaking) the kernel. To update, change *_REF and *_SHA256.
+          # Sumber dipin ke commit + sha256 supaya perubahan di upstream tidak diam-diam
+          # mengubah (atau merusak) kernel. Untuk naik versi: ganti *_REF dan *_SHA256.
           REFLEX_REF: 6d305296f0f662de972aa223bcb28789723462b2     # kusonekoworld-max/KonekoKernel-GKI
           VORPAL_REF: 2b27569e32028adc9eee1673464c3e5f57350e30     # yougotme101/KonekoKernel-GKI
           REFLEX_SHA256: dda6df62601e6e695bb476437cd2bfb7109b8e7fc7bd86e851934367157c8a8c
           VORPAL_SHA256: be8fd4db383027e2ab78f85c3f3c698862c7cfc73a9c74199139fe5a824c949c
           COMPAT_SHA256: 979bc03cb15e489deb804fa66487afece465417e2d3ae45dd9a39f9b9c13bb90
-          # Wakeup boost for gaming tasks (normal or higher priority): extra
-          # 1 ms sleeper credit in place_entity(), calculated BEFORE the entity enters the rb-tree
-          # to keep tree ordering consistent. Set "false" to disable.
+          # Boost wakeup untuk task gaming (prio normal atau lebih tinggi): tambahan kredit
+          # sleeper 1 ms di place_entity(), dihitung SEBELUM entity masuk rb-tree sehingga
+          # urutan tree tetap konsisten. Set "false" untuk mematikan.
           WAKEUP_BOOST: "true"
         run: |
           set -euo pipefail
@@ -718,27 +718,27 @@ jobs:
           CONFIG_FILE="arch/arm64/configs/${DEFCONFIG}"
           fail() { echo "::error::$*"; exit 1; }
 
-          [ -f "$CONFIG_FILE" ]            || fail "defconfig not found: $CONFIG_FILE"
-          [ -f kernel/sched/fair.c ]       || fail "kernel/sched/fair.c not found"
-          [ -f drivers/cpufreq/Kconfig ]   || fail "drivers/cpufreq/Kconfig not found"
+          [ -f "$CONFIG_FILE" ]            || fail "defconfig tidak ditemukan: $CONFIG_FILE"
+          [ -f kernel/sched/fair.c ]       || fail "kernel/sched/fair.c tidak ditemukan"
+          [ -f drivers/cpufreq/Kconfig ]   || fail "drivers/cpufreq/Kconfig tidak ditemukan"
 
-          # fetch <url> <destination> <sha256>: use -f to avoid saving 404 pages as .c files, then verify the hash
+          # fetch <url> <tujuan> <sha256>: -f supaya 404 tidak tersimpan sebagai .c, lalu cek hash
           fetch() {
-            curl -fsSL --retry 3 --retry-delay 2 -o "$2" "$1" || fail "Failed to download $1"
-            [ -s "$2" ] || fail "Empty file: $2 (from $1)"
+            curl -fsSL --retry 3 --retry-delay 2 -o "$2" "$1" || fail "Gagal mengunduh $1"
+            [ -s "$2" ] || fail "File kosong: $2 (dari $1)"
             echo "$3  $2" | sha256sum -c --status - \
-              || fail "SHA-256 mismatch for $2 (expected $3, got $(sha256sum "$2" | cut -d' ' -f1)). Did upstream change? Verify and update *_SHA256."
+              || fail "SHA-256 $2 tidak cocok (diharapkan $3, dapat $(sha256sum "$2" | cut -d' ' -f1)). Upstream berubah? Periksa lalu perbarui *_SHA256."
           }
 
-          # Append lines only once; handles files without a trailing newline
-          append_once() {   # append_once <file> <marker-regex> <lines...>
+          # Tambahkan baris sekali saja; aman bila file tidak berakhir dengan newline
+          append_once() {   # append_once <file> <regex-penanda> <baris...>
             local f="$1" re="$2"; shift 2
             grep -qE -- "$re" "$f" && return 0
             [ -n "$(tail -c1 "$f")" ] && echo >> "$f"
             printf '%s\n' "$@" >> "$f"
           }
 
-          add_governor() {   # add_governor <NAME> <file.c> <description 1> <description 2>
+          add_governor() {   # add_governor <NAMA> <file.c> <deskripsi 1> <deskripsi 2>
             local N="$1" LC="${1,,}"
             append_once kernel/sched/Makefile "cpufreq_${LC}\.o" "obj-\$(CONFIG_CPU_FREQ_GOV_${N}) += cpufreq_${LC}.o"
             append_once drivers/cpufreq/Kconfig "^config CPU_FREQ_GOV_${N}\$" \
@@ -760,7 +760,7 @@ jobs:
             "featuring idle-time accounting and PELT-complementary exponential decay."
           echo "::endgroup::"
 
-          # ── 2) Vorpal + GKI510 compatibility (defines sched_gaming_active) ──
+          # ── 2) Vorpal + kompatibilitas GKI510 (mendefinisikan sched_gaming_active) ──
           echo "::group::⚙️ Inject Vorpal Governor + GKI510 Compat"
           fetch "$VORPAL_RAW/cpufreq_vorpal.c"    kernel/sched/cpufreq_vorpal.c    "$VORPAL_SHA256"
           fetch "$VORPAL_RAW/rfx_gki510_compat.c" kernel/sched/rfx_gki510_compat.c "$COMPAT_SHA256"
@@ -770,9 +770,9 @@ jobs:
           append_once kernel/sched/Makefile "rfx_gki510_compat\.o" 'obj-y += rfx_gki510_compat.o'
           echo "::endgroup::"
 
-          # ── 3) Vorpal init-handler fix + 4) gaming-mode bias in fair.c ─────────
-          # Each patch is skipped if its marker exists, and fails if the pattern is not found
-          # (preventing silent patch failures).
+          # ── 3) Vorpal init-handler fix + 4) bias gaming-mode di fair.c ─────────
+          # Setiap patch: dilewati bila penandanya sudah ada, GAGAL bila pola tidak cocok
+          # tepat satu kali (tidak ada lagi patch yang terlewat diam-diam).
           echo "::group::⚙️ Fix Vorpal init + inject gaming-mode bias (fair.c)"
           python3 - <<'PY'
           import os, re, sys
@@ -783,26 +783,26 @@ jobs:
           def inject(path, name, marker, pattern, repl, flags=0):
               t = open(path).read()
               if marker in t:
-                  print(f"= {name}: already applied"); return
+                  print(f"= {name}: sudah terpasang"); return
               new, n = re.subn(pattern, repl, t, count=1, flags=flags)
               if n != 1:
-                  die(f"{path}: pattern '{name}' not found (different kernel tree?)")
+                  die(f"{path}: pola '{name}' tidak ditemukan (kernel berbeda dari yang diharapkan?)")
               open(path, "w").write(new)
               print(f"+ {name}")
 
           V = "kernel/sched/cpufreq_vorpal.c"
           F = "kernel/sched/fair.c"
 
-          # 3) Vorpal input-handler initialization bug: unregister only if registration succeeded
-          inject(V, "vorpal: declare input_ok", "bool input_ok;",
+          # 3) bug init input-handler Vorpal: unregister hanya bila register berhasil
+          inject(V, "vorpal: deklarasi input_ok", "bool input_ok;",
                  r"(static int __init vorpal_gov_init\(void\)\n\{\n\tint ret;\n)",
                  lambda m: m.group(1) + "\tbool input_ok;\n")
-          inject(V, "vorpal: save input_register_handler result", "input_ok = !input_register_handler",
+          inject(V, "vorpal: simpan hasil input_register_handler", "input_ok = !input_register_handler",
                  r'\tif \(input_register_handler\(&rfx_input_handler\)\)\n\t\tpr_warn\("vorpal: input handler register failed \(touch boost off\)\\n"\);',
                  lambda m: '\tinput_ok = !input_register_handler(&rfx_input_handler);\n'
                            '\tif (!input_ok)\n'
                            '\t\tpr_warn("vorpal: input handler register failed (touch boost off)\\n");')
-          inject(V, "vorpal: guard input_unregister_handler on the error path", "if (input_ok)",
+          inject(V, "vorpal: jaga input_unregister_handler di jalur error", "if (input_ok)",
                  r"\tret = cpufreq_register_governor\(&vorpal_gov\);\n\tif \(ret\) \{\n\t\tinput_unregister_handler\(&rfx_input_handler\);\n\t\tcancel_delayed_work_sync\(&rfx_thermal_work\);\n\t\}",
                  lambda m: "\tret = cpufreq_register_governor(&vorpal_gov);\n"
                            "\tif (ret) {\n"
@@ -811,8 +811,8 @@ jobs:
                            "\t\tcancel_delayed_work_sync(&rfx_thermal_work);\n"
                            "\t}")
 
-          # 4) Gaming-mode bias in fair.c. Unique /* cryo-gaming:* */ markers per patch
-          #    (old markers such as NSEC_PER_MSEC already exist in the original fair.c and cannot be used).
+          # 4) bias gaming-mode di fair.c. Penanda /* cryo-gaming:* */ unik per patch
+          #    (penanda lama seperti NSEC_PER_MSEC sudah ada di fair.c asli, jadi tidak bisa dipakai).
           inject(F, "fair.c: extern sched_gaming_active + GAMING_VRUNTIME_STRETCH", "cryo-gaming:decl",
                  r"(static unsigned int normalized_sysctl_sched_latency\s*=\s*6000000ULL;)",
                  lambda m: m.group(1) + "\n\n/* cryo-gaming:decl */\nextern int sched_gaming_active;\n\n#define GAMING_VRUNTIME_STRETCH\t\t4\n")
@@ -828,7 +828,7 @@ jobs:
                  "\t\tcurr->vruntime += calc_delta_fair(delta_exec, curr);\n"
                  "\t}\n" + m.group(2))
 
-          inject(F, "fair.c: check_preempt_tick reschedule for low-priority tasks", "cryo-gaming:preempt_tick",
+          inject(F, "fair.c: check_preempt_tick resched untuk prio rendah", "cryo-gaming:preempt_tick",
                  r"(\tdelta_exec = curr->sum_exec_runtime - curr->prev_sum_exec_runtime;\n)(\ttrace_android_rvh_check_preempt_tick)",
                  lambda m: m.group(1) +
                  "\n\t/* cryo-gaming:preempt_tick */\n"
@@ -839,7 +839,7 @@ jobs:
                  "\t\t\tresched_curr(rq_of(cfs_rq));\n"
                  "\t}\n\n" + m.group(2))
 
-          inject(F, "fair.c: task isolation in task_hot", "cryo-gaming:task_hot",
+          inject(F, "fair.c: task isolation di task_hot", "cryo-gaming:task_hot",
                  r"(\tdelta = rq_clock_task\(env->src_rq\) - p->se\.exec_start;\n\n)(\treturn delta < \(s64\)sysctl_sched_migration_cost;\n\}\n)",
                  lambda m: m.group(1) +
                  "\t/* cryo-gaming:task_hot (gaming task isolation) */\n"
@@ -851,10 +851,10 @@ jobs:
                  "\t}\n\n" + m.group(2))
 
           if os.environ.get("WAKEUP_BOOST") == "true":
-              # place_entity() is called from enqueue_entity() before __enqueue_entity(), so
-              # modifying vruntime here is safe (the entity is not yet in the rb-tree). Extra credit
-              # is limited to 1 ms beyond the default sleeper credit.
-              inject(F, "fair.c: wakeup boost in place_entity", "cryo-gaming:place_entity",
+              # place_entity() dipanggil dari enqueue_entity() sebelum __enqueue_entity(), jadi
+              # mengubah vruntime di sini aman (entity belum ada di rb-tree). Kredit tambahan
+              # dibatasi 1 ms di atas kredit sleeper bawaan.
+              inject(F, "fair.c: wakeup boost di place_entity", "cryo-gaming:place_entity",
                      r"(\t\tif \(sched_feat\(GENTLE_FAIR_SLEEPERS\)\)\n\t\t\tthresh >>= 1;\n\n\t\tvruntime -= thresh;\n)",
                      lambda m: m.group(1) +
                      "\n\t\t/* cryo-gaming:place_entity (1 ms extra sleeper credit for gaming wakeups) */\n"
@@ -862,25 +862,25 @@ jobs:
                      "\t\t    task_of(se)->static_prio <= DEFAULT_PRIO)\n"
                      "\t\t\tvruntime -= min_t(u64, vruntime, NSEC_PER_MSEC);\n")
           else:
-              print("- fair.c: wakeup boost skipped (WAKEUP_BOOST=false)")
+              print("- fair.c: wakeup boost dilewati (WAKEUP_BOOST=false)")
           PY
 
-          # Final verification: unique markers, correct operator, and one sched_gaming_active definition
+          # Verifikasi akhir: penanda unik + operator benar + sched_gaming_active terdefinisi sekali
           for MARK in "cryo-gaming:decl" "cryo-gaming:update_curr" "cryo-gaming:preempt_tick" "cryo-gaming:task_hot"; do
-            grep -qF "$MARK" kernel/sched/fair.c || fail "fair.c patch not applied: $MARK"
+            grep -qF "$MARK" kernel/sched/fair.c || fail "patch fair.c tidak terpasang: $MARK"
           done
           if [ "${WAKEUP_BOOST}" = "true" ]; then
-            grep -qF "cryo-gaming:place_entity" kernel/sched/fair.c || fail "wakeup boost patch not applied"
+            grep -qF "cryo-gaming:place_entity" kernel/sched/fair.c || fail "patch wakeup boost tidak terpasang"
           fi
-          grep -qE 'DEFAULT_PRIO &$' kernel/sched/fair.c && fail "bitwise '&' remains in fair.c; expected '&&'"
+          grep -qE 'DEFAULT_PRIO &$' kernel/sched/fair.c && fail "operator '&' (bitwise) tersisa di fair.c, seharusnya '&&'"
           for MARK in "bool input_ok;" "input_ok = !input_register_handler" "if (input_ok)"; do
-            grep -qF "$MARK" kernel/sched/cpufreq_vorpal.c || fail "Vorpal fix missing: $MARK"
+            grep -qF "$MARK" kernel/sched/cpufreq_vorpal.c || fail "fix Vorpal hilang: $MARK"
           done
           DEFS=$(grep -lE '^int sched_gaming_active;' kernel/sched/*.c | wc -l)
-          [ "$DEFS" = 1 ] || fail "sched_gaming_active must be defined exactly once in kernel/sched (found: $DEFS)"
+          [ "$DEFS" = 1 ] || fail "sched_gaming_active harus didefinisikan tepat sekali di kernel/sched (ditemukan: $DEFS)"
           echo "::endgroup::"
 
-          echo "✅ Reflex + Vorpal applied (wakeup boost: ${WAKEUP_BOOST}); the default governor is still configured by the WALT step"
+          echo "✅ Reflex + Vorpal terpasang (wakeup boost: ${WAKEUP_BOOST}); governor default tetap diatur oleh step walt"
 
       - name: "🔒 Backport fixes (CVE-2026-43499 rtmutex + glibc 2.38 host tools)"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
@@ -891,79 +891,79 @@ jobs:
 
           KVER=$(make -s kernelversion 2>/dev/null || echo "?")
           KMAJ=$(echo "$KVER" | cut -d. -f1,2)
-          echo "🏷️  Kernel version: $KVER"
+          echo "🏷️  Versi kernel: $KVER"
 
           fail() { echo "::error::$*"; exit 1; }
 
-          # ══ 1) CVE-2026-43499 (rtmutex: remove_waiter() uses `current`) ═════
-          # Fixed upstream in 5.15.212. GKI/GKICA sources (5.15.22x) already include it;
-          # CLO sources (5.15.206) do not. The decision is based on source contents, not
-          # the variant name, so it is safe to run on all variants and to rerun.
+          # ══ 1) CVE-2026-43499 (rtmutex: remove_waiter() memakai `current`) ═════
+          # Diperbaiki upstream di 5.15.212. Source GKI/GKICA (5.15.22x) sudah memuatnya;
+          # source CLO (5.15.206) belum. Keputusan diambil dari ISI source, bukan dari
+          # nama varian, jadi aman dijalankan di semua varian dan di re-run.
           echo "::group::🔒 CVE-2026-43499 (rtmutex remove_waiter)"
           RT=kernel/locking/rtmutex.c
           if [ "$KMAJ" != "5.15" ]; then
-            echo "ℹ️ this patch is for 5.15 only (kernel: $KMAJ), skipped"
+            echo "ℹ️ patch ini khusus 5.15 (kernel: $KMAJ), dilewati"
           elif [ ! -f "$RT" ] || ! grep -q 'remove_waiter' "$RT"; then
-            echo "ℹ️ $RT / remove_waiter not found, skipped"
+            echo "ℹ️ $RT / remove_waiter tidak ada, dilewati"
           elif grep -q 'struct task_struct \*waiter_task = waiter->task;' "$RT"; then
-            echo "✅ already fixed in this source ($KVER), no patch needed"
+            echo "✅ sudah diperbaiki di source ini ($KVER), tidak perlu patch"
           else
             PATCH="${RUNNER_TEMP:-/tmp}/rtmutex-cve-2026-43499.patch"
-            echo "📥 Downloading $RTMUTEX_PATCH_URL"
+            echo "📥 Mengunduh $RTMUTEX_PATCH_URL"
             curl -fsSL --retry 3 --retry-delay 2 -o "$PATCH" "$RTMUTEX_PATCH_URL" \
-              || fail "Failed to download patch: $RTMUTEX_PATCH_URL"
-            [ -s "$PATCH" ] || fail "Empty patch: $RTMUTEX_PATCH_URL"
+              || fail "Gagal mengunduh patch: $RTMUTEX_PATCH_URL"
+            [ -s "$PATCH" ] || fail "Patch kosong: $RTMUTEX_PATCH_URL"
             echo "   SHA-256: $(sha256sum "$PATCH" | cut -d' ' -f1)"
             if patch -p1 -R --dry-run -s -f --no-backup-if-mismatch < "$PATCH" >/dev/null 2>&1; then
-              echo "✅ patch already applied, skipped"
+              echo "✅ patch sudah terpasang, dilewati"
             elif patch -p1 --dry-run -s -f --no-backup-if-mismatch < "$PATCH" >/dev/null 2>&1; then
               patch -p1 -s --batch --no-backup-if-mismatch < "$PATCH"
-              echo "✅ CVE-2026-43499 patch applied to $KVER"
+              echo "✅ patch CVE-2026-43499 dipasang ke $KVER"
             else
               patch -p1 --dry-run --batch --no-backup-if-mismatch < "$PATCH" || true
-              fail "CVE-2026-43499 patch does not match this source ($KVER)"
+              fail "Patch CVE-2026-43499 tidak cocok dengan source ini ($KVER)"
             fi
             grep -q 'struct task_struct \*waiter_task = waiter->task;' "$RT" \
-              || fail "Verification failed: remove_waiter() does not use waiter->task"
+              || fail "Verifikasi gagal: remove_waiter() belum memakai waiter->task"
             grep -qE 'if \(unlikely\(ret < 0\)\)' kernel/locking/rtmutex_api.c \
-              || fail "Verification failed: rt_mutex_start_proxy_lock() does not check ret < 0"
-            echo "🔎 verification OK: remove_waiter() uses waiter->task, proxy-lock checks ret < 0"
+              || fail "Verifikasi gagal: rt_mutex_start_proxy_lock() belum memeriksa ret < 0"
+            echo "🔎 verifikasi OK: remove_waiter() memakai waiter->task, proxy-lock memeriksa ret < 0"
           fi
           echo "::endgroup::"
 
-          # ══ 2) Host build tool fixes for glibc >= 2.38 ═════════════════
-          # resolve_btfids (and libsubcmd) are built with host GCC, not kernel Clang.
+          # ══ 2) Perbaikan build tools host untuk glibc >= 2.38 ═════════════════
+          # resolve_btfids (dan libsubcmd) dibangun dengan gcc host, bukan clang kernel.
           echo "::group::🛠️ glibc >= 2.38 (resolve_btfids / libsubcmd)"
           GLIBC=$(ldd --version 2>/dev/null | head -n1 | grep -oE '[0-9]+\.[0-9]+$' || true)
-          echo "glibc host: ${GLIBC:-unknown}"
+          echo "glibc host: ${GLIBC:-tidak diketahui}"
           ver_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }
 
           if [ -z "$GLIBC" ] || ! ver_ge "$GLIBC" 2.38; then
-            echo "ℹ️ glibc < 2.38, no fix needed"
+            echo "ℹ️ glibc < 2.38, perbaikan tidak diperlukan"
           else
-            # (a) Makefile resolve_btfids: pass CFLAGS to the libsubcmd build
+            # (a) Makefile resolve_btfids: teruskan CFLAGS ke build libsubcmd
             MK=tools/bpf/resolve_btfids/Makefile
             if [ ! -f "$MK" ]; then
-              echo "ℹ️ $MK not found, skipped"
+              echo "ℹ️ $MK tidak ada, dilewati"
             elif grep -E '\$\(MAKE\) -C \$\(SUBCMD_SRC\)' "$MK" | grep -q 'EXTRA_CFLAGS'; then
-              echo "✅ (a) $MK already passes EXTRA_CFLAGS to libsubcmd"
+              echo "✅ (a) $MK sudah meneruskan EXTRA_CFLAGS ke libsubcmd"
             elif grep -qE '\$\(MAKE\) -C \$\(SUBCMD_SRC\)' "$MK"; then
               sed -i -E '/\$\(MAKE\) -C \$\(SUBCMD_SRC\)/ s/(\$\(MAKE\) -C \$\(SUBCMD_SRC\))/\1 EXTRA_CFLAGS="$(CFLAGS)"/' "$MK"
               grep -E '\$\(MAKE\) -C \$\(SUBCMD_SRC\)' "$MK" | grep -q 'EXTRA_CFLAGS' \
-                || fail "(a) failed to add EXTRA_CFLAGS to $MK"
-              echo "✅ (a) EXTRA_CFLAGS added to $MK"
+                || fail "(a) gagal menambahkan EXTRA_CFLAGS di $MK"
+              echo "✅ (a) EXTRA_CFLAGS ditambahkan ke $MK"
             else
-              echo "ℹ️ (a) libsubcmd build line in $MK not recognized, skipped"
+              echo "ℹ️ (a) baris build libsubcmd di $MK tidak dikenali, dilewati"
             fi
 
-            # (b) parse-options.c (5.10 / 5.15 only): `for (int i = ...)` -> declaration at the start of the block
+            # (b) parse-options.c (hanya 5.10 / 5.15): `for (int i = ...)` -> deklarasi di awal blok
             PO=tools/lib/subcmd/parse-options.c
             if [ "$KMAJ" != "5.10" ] && [ "$KMAJ" != "5.15" ]; then
-              echo "ℹ️ (b) 5.10/5.15 only, skipped"
+              echo "ℹ️ (b) hanya untuk 5.10/5.15, dilewati"
             elif [ ! -f "$PO" ]; then
-              echo "ℹ️ (b) $PO not found, skipped"
+              echo "ℹ️ (b) $PO tidak ada, dilewati"
             elif ! grep -qE '^[[:space:]]*for[[:space:]]*\([[:space:]]*int[[:space:]]+[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=' "$PO"; then
-              echo "✅ (b) $PO already declares variables outside the for loop, no changes needed"
+              echo "✅ (b) $PO sudah memakai deklarasi di luar for, tidak perlu diubah"
             else
               python3 - "$PO" <<'PYEOF'
           import re, sys
@@ -978,16 +978,16 @@ jobs:
                   i += 1
                   continue
               indent, name = m.group(1), m.group(2)
-              # nearest enclosing block: preceding line ending in '{' with smaller indentation
+              # blok penutup terdekat: baris sebelumnya yang berakhir '{' dengan indent lebih kecil
               j = i - 1
               while j >= 0 and not (src[j].rstrip().endswith('{') and
                                     len(src[j]) - len(src[j].lstrip()) < len(indent)):
                   j -= 1
               if j < 0:
-                  raise SystemExit(f'enclosing block for line {i+1} not found')
+                  raise SystemExit(f'blok penutup untuk baris {i+1} tidak ditemukan')
               src[i] = re.sub(r'for\s*\(\s*int\s+', 'for (', src[i], count=1)
               decl = f"{src[j][:len(src[j]) - len(src[j].lstrip())]}\tint {name};"
-              # avoid duplicate declarations in the same block
+              # hindari deklarasi ganda di blok yang sama
               k = j + 1
               dup = False
               while k < i and len(src[k]) - len(src[k].lstrip()) >= len(decl) - len(decl.lstrip()) - 0:
@@ -1001,11 +1001,11 @@ jobs:
               changed += 1
               i += 1
           open(path, 'w', encoding='utf-8').write('\n'.join(src))
-          print(f'{changed} loops updated')
+          print(f'{changed} loop diubah')
           PYEOF
               grep -qE '^[[:space:]]*for[[:space:]]*\([[:space:]]*int[[:space:]]+[A-Za-z_]' "$PO" \
-                && fail "(b) 'for (int ...' remains in $PO"
-              echo "✅ (b) $PO fixed"
+                && fail "(b) masih ada 'for (int ...' di $PO"
+              echo "✅ (b) $PO diperbaiki"
             fi
           fi
           echo "::endgroup::"
