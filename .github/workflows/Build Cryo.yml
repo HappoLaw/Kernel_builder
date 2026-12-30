@@ -1459,7 +1459,7 @@ jobs:
             > "$WORK_DIR/ksu_info.txt"
             
           # ── 4) Edition Spesial Cryo: ganti "dirty" → SUFFIX, lalu tambahkan SUFFIX ──
-          SUFFIX="CryoExd"
+          SUFFIX="TopazExd"
           KFILES=("$KSU_DIR/Kbuild" "$KSU_DIR/Makefile")
 
           info() { echo "ℹ️ $*"; }
