@@ -35,9 +35,9 @@ Workflow berada di [`.github/workflows`](.github/workflows):
 
 | Workflow | Fungsi |
 | --- | --- |
-| `Build Cryo.yml` | Matriks build GKI / CLO dengan varian KSU / Tanpa KSU |
-| `Build Cryo GKICA.yml` | Build GKICA dengan varian KSU / Tanpa KSU |
-| `Build Cryo Gemink.yml` | Build Gemink GKICA, termasuk governor Reflex + Vorpal opsional |
+| `Build Topaz.yml` | Matriks build GKI / CLO dengan varian KSU / Tanpa KSU |
+| `Build Topaz GKICA.yml` | Build GKICA dengan varian KSU / Tanpa KSU |
+| `Build Topaz Gemink.yml` | Build Gemink GKICA, termasuk governor Reflex + Vorpal opsional |
 | `Mirror-SUSFS.yml` | Sinkronisasi mirror SUSFS terjadwal dan manual (memperbarui paksa branch mirror) |
 | `Upstream_kernel_source.yml` | Sinkronisasi source kernel manual dengan mode merge, mirror, atau fresh |
 | `backup source.yml` | Mirror branch GKICA ke GitLab secara manual |
