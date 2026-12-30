@@ -35,9 +35,9 @@ Workflows live in [`.github/workflows`](.github/workflows):
 
 | Workflow | Purpose |
 | --- | --- |
-| `Build Cryo.yml` | Main GKI / CLO build matrix with KSU / No-KSU variants |
-| `Build Cryo GKICA.yml` | GKICA build with KSU / No-KSU variants |
-| `Build Cryo Gemink.yml` | Gemink GKICA build, including optional Reflex + Vorpal governors |
+| `Build Topaz.yml` | Main GKI / CLO build matrix with KSU / No-KSU variants |
+| `Build Topaz GKICA.yml` | GKICA build with KSU / No-KSU variants |
+| `Build Topaz Gemink.yml` | Gemink GKICA build, including optional Reflex + Vorpal governors |
 | `Mirror-SUSFS.yml` | Scheduled and manual SUSFS mirror sync (force-updates the mirror branch) |
 | `Upstream_kernel_source.yml` | Manually sync kernel source using merge, mirror, or fresh mode |
 | `backup source.yml` | Manually mirror the GKICA branch to GitLab |
