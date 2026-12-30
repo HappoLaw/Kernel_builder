@@ -693,151 +693,194 @@ jobs:
               ;;
           esac
 
-      - name: '⚙️ Inject Reflex Governor'
-        if: github.event.inputs.extraGovernor == 'reflex + vorpal'
+      - name: "🎮 Inject reflex + vorpal gemink governor"
+        if: ${{ inputs.extraGovernor == 'reflex + vorpal' }}
         shell: bash
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
+        env:
+          DEFCONFIG: ${{ env.DEFCONFIG_NAME }}
+          # Sumber dipin ke commit + sha256 supaya perubahan di upstream tidak diam-diam
+          # mengubah (atau merusak) kernel. Untuk naik versi: ganti *_REF dan *_SHA256.
+          REFLEX_REF: 6d305296f0f662de972aa223bcb28789723462b2     # kusonekoworld-max/KonekoKernel-GKI
+          VORPAL_REF: 2b27569e32028adc9eee1673464c3e5f57350e30     # yougotme101/KonekoKernel-GKI
+          REFLEX_SHA256: dda6df62601e6e695bb476437cd2bfb7109b8e7fc7bd86e851934367157c8a8c
+          VORPAL_SHA256: be8fd4db383027e2ab78f85c3f3c698862c7cfc73a9c74199139fe5a824c949c
+          COMPAT_SHA256: 979bc03cb15e489deb804fa66487afece465417e2d3ae45dd9a39f9b9c13bb90
+          # Boost wakeup untuk task gaming (prio normal atau lebih tinggi): tambahan kredit
+          # sleeper 1 ms di place_entity(), dihitung SEBELUM entity masuk rb-tree sehingga
+          # urutan tree tetap konsisten. Set "false" untuk mematikan.
+          WAKEUP_BOOST: "true"
         run: |
           set -euo pipefail
+
+          REFLEX_RAW="${REFLEX_RAW:-https://raw.githubusercontent.com/kusonekoworld-max/KonekoKernel-GKI/${REFLEX_REF}/.github/actions/build-kernel/patches/reflex}"
+          VORPAL_RAW="${VORPAL_RAW:-https://raw.githubusercontent.com/yougotme101/KonekoKernel-GKI/${VORPAL_REF}/.github/actions/build-kernel/patches/vorpal}"
+          CONFIG_FILE="arch/arm64/configs/${DEFCONFIG}"
+          fail() { echo "::error::$*"; exit 1; }
+
+          [ -f "$CONFIG_FILE" ]            || fail "defconfig tidak ditemukan: $CONFIG_FILE"
+          [ -f kernel/sched/fair.c ]       || fail "kernel/sched/fair.c tidak ditemukan"
+          [ -f drivers/cpufreq/Kconfig ]   || fail "drivers/cpufreq/Kconfig tidak ditemukan"
+
+          # fetch <url> <tujuan> <sha256>: -f supaya 404 tidak tersimpan sebagai .c, lalu cek hash
+          fetch() {
+            curl -fsSL --retry 3 --retry-delay 2 -o "$2" "$1" || fail "Gagal mengunduh $1"
+            [ -s "$2" ] || fail "File kosong: $2 (dari $1)"
+            echo "$3  $2" | sha256sum -c --status - \
+              || fail "SHA-256 $2 tidak cocok (diharapkan $3, dapat $(sha256sum "$2" | cut -d' ' -f1)). Upstream berubah? Periksa lalu perbarui *_SHA256."
+          }
+
+          # Tambahkan baris sekali saja; aman bila file tidak berakhir dengan newline
+          append_once() {   # append_once <file> <regex-penanda> <baris...>
+            local f="$1" re="$2"; shift 2
+            grep -qE -- "$re" "$f" && return 0
+            [ -n "$(tail -c1 "$f")" ] && echo >> "$f"
+            printf '%s\n' "$@" >> "$f"
+          }
+
+          add_governor() {   # add_governor <NAMA> <file.c> <deskripsi 1> <deskripsi 2>
+            local N="$1" LC="${1,,}"
+            append_once kernel/sched/Makefile "cpufreq_${LC}\.o" "obj-\$(CONFIG_CPU_FREQ_GOV_${N}) += cpufreq_${LC}.o"
+            append_once drivers/cpufreq/Kconfig "^config CPU_FREQ_GOV_${N}\$" \
+              "" "config CPU_FREQ_GOV_${N}" \
+              "	tristate \"'${LC}' cpufreq governor\"" \
+              "	depends on CPU_FREQ && SMP" \
+              "	select CPU_FREQ_GOV_ATTR_SET" \
+              "	help" "	  $3" "	  $4"
+            append_once "$CONFIG_FILE" "^CONFIG_CPU_FREQ_GOV_${N}=" "CONFIG_CPU_FREQ_GOV_${N}=y"
+          }
 
           mkdir -p kernel/sched
-          curl -sL -o kernel/sched/cpufreq_reflex.c \
-            "https://raw.githubusercontent.com/kusonekoworld-max/KonekoKernel-GKI/refs/heads/main/.github/actions/build-kernel/patches/reflex/cpufreq_reflex.c"
 
-          if ! grep -q "cpufreq_reflex.o" "kernel/sched/Makefile"; then
-            echo 'obj-$(CONFIG_CPU_FREQ_GOV_REFLEX) += cpufreq_reflex.o' >> "kernel/sched/Makefile"
-          fi
+          # ── 1) Reflex ──────────────────────────────────────────────────
+          echo "::group::⚙️ Inject Reflex Governor"
+          fetch "$REFLEX_RAW/cpufreq_reflex.c" kernel/sched/cpufreq_reflex.c "$REFLEX_SHA256"
+          add_governor REFLEX cpufreq_reflex.c \
+            "'reflex' is an advanced CPU frequency governor based on schedutil," \
+            "featuring idle-time accounting and PELT-complementary exponential decay."
+          echo "::endgroup::"
 
-          if ! grep -q "config CPU_FREQ_GOV_REFLEX" "drivers/cpufreq/Kconfig"; then
-            printf "\nconfig CPU_FREQ_GOV_REFLEX\n" >> "drivers/cpufreq/Kconfig"
-            printf "\ttristate \"'reflex' cpufreq governor\"\n" >> "drivers/cpufreq/Kconfig"
-            printf "\tdepends on CPU_FREQ && SMP\n" >> "drivers/cpufreq/Kconfig"
-            printf "\tselect CPU_FREQ_GOV_ATTR_SET\n" >> "drivers/cpufreq/Kconfig"
-            printf "\thelp\n" >> "drivers/cpufreq/Kconfig"
-            printf "\t  'reflex' is an advanced CPU frequency governor based on schedutil,\n" >> "drivers/cpufreq/Kconfig"
-            printf "\t  featuring idle-time accounting and PELT-complementary exponential decay.\n" >> "drivers/cpufreq/Kconfig"
-          fi
+          # ── 2) Vorpal + kompatibilitas GKI510 (mendefinisikan sched_gaming_active) ──
+          echo "::group::⚙️ Inject Vorpal Governor + GKI510 Compat"
+          fetch "$VORPAL_RAW/cpufreq_vorpal.c"    kernel/sched/cpufreq_vorpal.c    "$VORPAL_SHA256"
+          fetch "$VORPAL_RAW/rfx_gki510_compat.c" kernel/sched/rfx_gki510_compat.c "$COMPAT_SHA256"
+          add_governor VORPAL cpufreq_vorpal.c \
+            "'vorpal' is a schedutil-based governor tuned for" \
+            "gaming/thermal-aware dual-profile operation."
+          append_once kernel/sched/Makefile "rfx_gki510_compat\.o" 'obj-y += rfx_gki510_compat.o'
+          echo "::endgroup::"
 
-          CONFIG_FILE="arch/arm64/configs/${{ env.DEFCONFIG_NAME }}"
-          if [ -f "$CONFIG_FILE" ]; then
-            if ! grep -q "CONFIG_CPU_FREQ_GOV_REFLEX" "$CONFIG_FILE"; then
-              echo "CONFIG_CPU_FREQ_GOV_REFLEX=y" >> "$CONFIG_FILE"
-            fi
+          # ── 3) Vorpal init-handler fix + 4) bias gaming-mode di fair.c ─────────
+          # Setiap patch: dilewati bila penandanya sudah ada, GAGAL bila pola tidak cocok
+          # tepat satu kali (tidak ada lagi patch yang terlewat diam-diam).
+          echo "::group::⚙️ Fix Vorpal init + inject gaming-mode bias (fair.c)"
+          python3 - <<'PY'
+          import os, re, sys
 
-            # Strip any existing default-governor selections so Reflex wins
-            sed -i '/^CONFIG_CPU_FREQ_DEFAULT_GOV_/d' "$CONFIG_FILE"
-            sed -i '/^CONFIG_CPU_FREQ_DEFAULT_GOV_WALT/d' "$CONFIG_FILE"
-            sed -i '/^CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL/d' "$CONFIG_FILE"
+          def die(msg):
+              print(f"::error::{msg}"); sys.exit(1)
 
-            # Force Reflex as the default governor
-            echo "CONFIG_CPU_FREQ_DEFAULT_GOV_REFLEX=y" >> "$CONFIG_FILE"
-          fi
+          def inject(path, name, marker, pattern, repl, flags=0):
+              t = open(path).read()
+              if marker in t:
+                  print(f"= {name}: sudah terpasang"); return
+              new, n = re.subn(pattern, repl, t, count=1, flags=flags)
+              if n != 1:
+                  die(f"{path}: pola '{name}' tidak ditemukan (kernel berbeda dari yang diharapkan?)")
+              open(path, "w").write(new)
+              print(f"+ {name}")
 
-          echo "🎉 Inject Reflex Governor setup complete!"
-          
-      - name: '⚙️ Inject Vorpal Governor + GKI510 Compat'
-        if: github.event.inputs.extraGovernor == 'reflex + vorpal'
-        shell: bash
-        working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
-        run: |
-          set -euo pipefail
+          V = "kernel/sched/cpufreq_vorpal.c"
+          F = "kernel/sched/fair.c"
 
-          mkdir -p kernel/sched
-          curl -sL -o kernel/sched/cpufreq_vorpal.c \
-            "https://raw.githubusercontent.com/yougotme101/KonekoKernel-GKI/refs/heads/main/.github/actions/build-kernel/patches/vorpal/cpufreq_vorpal.c"
-          curl -sL -o kernel/sched/rfx_gki510_compat.c \
-            "https://raw.githubusercontent.com/yougotme101/KonekoKernel-GKI/refs/heads/main/.github/actions/build-kernel/patches/vorpal/rfx_gki510_compat.c"
-            
-          if ! grep -q "cpufreq_vorpal.o" "kernel/sched/Makefile"; then
-            echo 'obj-$(CONFIG_CPU_FREQ_GOV_VORPAL) += cpufreq_vorpal.o' >> "kernel/sched/Makefile"
-          fi
+          # 3) bug init input-handler Vorpal: unregister hanya bila register berhasil
+          inject(V, "vorpal: deklarasi input_ok", "bool input_ok;",
+                 r"(static int __init vorpal_gov_init\(void\)\n\{\n\tint ret;\n)",
+                 lambda m: m.group(1) + "\tbool input_ok;\n")
+          inject(V, "vorpal: simpan hasil input_register_handler", "input_ok = !input_register_handler",
+                 r'\tif \(input_register_handler\(&rfx_input_handler\)\)\n\t\tpr_warn\("vorpal: input handler register failed \(touch boost off\)\\n"\);',
+                 lambda m: '\tinput_ok = !input_register_handler(&rfx_input_handler);\n'
+                           '\tif (!input_ok)\n'
+                           '\t\tpr_warn("vorpal: input handler register failed (touch boost off)\\n");')
+          inject(V, "vorpal: jaga input_unregister_handler di jalur error", "if (input_ok)",
+                 r"\tret = cpufreq_register_governor\(&vorpal_gov\);\n\tif \(ret\) \{\n\t\tinput_unregister_handler\(&rfx_input_handler\);\n\t\tcancel_delayed_work_sync\(&rfx_thermal_work\);\n\t\}",
+                 lambda m: "\tret = cpufreq_register_governor(&vorpal_gov);\n"
+                           "\tif (ret) {\n"
+                           "\t\tif (input_ok)\n"
+                           "\t\t\tinput_unregister_handler(&rfx_input_handler);\n"
+                           "\t\tcancel_delayed_work_sync(&rfx_thermal_work);\n"
+                           "\t}")
 
-          if ! grep -q "rfx_gki510_compat.o" "kernel/sched/Makefile"; then
-            echo 'obj-y += rfx_gki510_compat.o' >> "kernel/sched/Makefile"
-          fi
+          # 4) bias gaming-mode di fair.c. Penanda /* cryo-gaming:* */ unik per patch
+          #    (penanda lama seperti NSEC_PER_MSEC sudah ada di fair.c asli, jadi tidak bisa dipakai).
+          inject(F, "fair.c: extern sched_gaming_active + GAMING_VRUNTIME_STRETCH", "cryo-gaming:decl",
+                 r"(static unsigned int normalized_sysctl_sched_latency\s*=\s*6000000ULL;)",
+                 lambda m: m.group(1) + "\n\n/* cryo-gaming:decl */\nextern int sched_gaming_active;\n\n#define GAMING_VRUNTIME_STRETCH\t\t4\n")
 
-          if ! grep -q "config CPU_FREQ_GOV_VORPAL" "drivers/cpufreq/Kconfig"; then
-            printf "\nconfig CPU_FREQ_GOV_VORPAL\n" >> "drivers/cpufreq/Kconfig"
-            printf "\ttristate \"'vorpal' cpufreq governor\"\n" >> "drivers/cpufreq/Kconfig"
-            printf "\tdepends on CPU_FREQ && SMP\n" >> "drivers/cpufreq/Kconfig"
-            printf "\tselect CPU_FREQ_GOV_ATTR_SET\n" >> "drivers/cpufreq/Kconfig"
-            printf "\thelp\n" >> "drivers/cpufreq/Kconfig"
-            printf "\t  'vorpal' is a schedutil-based governor tuned for\n" >> "drivers/cpufreq/Kconfig"
-            printf "\t  gaming/thermal-aware dual-profile operation.\n" >> "drivers/cpufreq/Kconfig"
-          fi
+          inject(F, "fair.c: update_curr vruntime stretch", "cryo-gaming:update_curr",
+                 r"(\tcurr->vruntime \+= calc_delta_fair\(delta_exec, curr\);\n)(\tupdate_min_vruntime\(cfs_rq\);\n)",
+                 lambda m: m.group(1) +
+                 "\n\t/* cryo-gaming:update_curr */\n"
+                 "\tif (unlikely(sched_gaming_active && !entity_is_task(curr))) {\n"
+                 "\t\tcurr->vruntime += calc_delta_fair(delta_exec * (GAMING_VRUNTIME_STRETCH - 1), curr);\n"
+                 "\t} else if (unlikely(sched_gaming_active && entity_is_task(curr) &&\n"
+                 "\t\t\t     curr->avg.load_avg < 100)) {\n"
+                 "\t\tcurr->vruntime += calc_delta_fair(delta_exec, curr);\n"
+                 "\t}\n" + m.group(2))
 
-          CONFIG_FILE="arch/arm64/configs/${{ env.DEFCONFIG_NAME }}"          
-          if [ -f "$CONFIG_FILE" ] && ! grep -q "CONFIG_CPU_FREQ_GOV_VORPAL" "$CONFIG_FILE"; then
-            echo "CONFIG_CPU_FREQ_GOV_VORPAL=y" >> "$CONFIG_FILE"
-          fi
+          inject(F, "fair.c: check_preempt_tick resched untuk prio rendah", "cryo-gaming:preempt_tick",
+                 r"(\tdelta_exec = curr->sum_exec_runtime - curr->prev_sum_exec_runtime;\n)(\ttrace_android_rvh_check_preempt_tick)",
+                 lambda m: m.group(1) +
+                 "\n\t/* cryo-gaming:preempt_tick */\n"
+                 "\tif (unlikely(sched_gaming_active) && entity_is_task(curr)) {\n"
+                 "\t\tstruct task_struct *p = task_of(curr);\n\n"
+                 "\t\tif (p->static_prio > DEFAULT_PRIO &&\n"
+                 "\t\t    delta_exec > ideal_runtime / 2)\n"
+                 "\t\t\tresched_curr(rq_of(cfs_rq));\n"
+                 "\t}\n\n" + m.group(2))
 
-      - name: '⚙️ Fix Vorpal Input-Handler Init Bug'
-        if: github.event.inputs.extraGovernor == 'reflex + vorpal'
-        shell: bash
-        working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
-        run: |
-          set -euo pipefail
-          VORPAL_C="kernel/sched/cpufreq_vorpal.c"
+          inject(F, "fair.c: task isolation di task_hot", "cryo-gaming:task_hot",
+                 r"(\tdelta = rq_clock_task\(env->src_rq\) - p->se\.exec_start;\n\n)(\treturn delta < \(s64\)sysctl_sched_migration_cost;\n\}\n)",
+                 lambda m: m.group(1) +
+                 "\t/* cryo-gaming:task_hot (gaming task isolation) */\n"
+                 "\tif (sched_gaming_active) {\n"
+                 "\t\tif (capacity_orig_of(env->dst_cpu) < capacity_orig_of(env->src_cpu) &&\n"
+                 "\t\t    task_util(p) > (capacity_orig_of(env->src_cpu) >> 3))\n"
+                 "\t\t\treturn 1;\n"
+                 "\t\treturn delta < (s64)sysctl_sched_migration_cost * 2;\n"
+                 "\t}\n\n" + m.group(2))
 
-          if ! grep -q "bool input_ok;" "$VORPAL_C"; then
-           perl -0pi -e 's{(static int __init vorpal_gov_init\(void\)\n\{\n\tint ret;\n)}{$1\tbool input_ok;\n}' "$VORPAL_C"
-          fi
+          if os.environ.get("WAKEUP_BOOST") == "true":
+              # place_entity() dipanggil dari enqueue_entity() sebelum __enqueue_entity(), jadi
+              # mengubah vruntime di sini aman (entity belum ada di rb-tree). Kredit tambahan
+              # dibatasi 1 ms di atas kredit sleeper bawaan.
+              inject(F, "fair.c: wakeup boost di place_entity", "cryo-gaming:place_entity",
+                     r"(\t\tif \(sched_feat\(GENTLE_FAIR_SLEEPERS\)\)\n\t\t\tthresh >>= 1;\n\n\t\tvruntime -= thresh;\n)",
+                     lambda m: m.group(1) +
+                     "\n\t\t/* cryo-gaming:place_entity (1 ms extra sleeper credit for gaming wakeups) */\n"
+                     "\t\tif (unlikely(sched_gaming_active) && entity_is_task(se) &&\n"
+                     "\t\t    task_of(se)->static_prio <= DEFAULT_PRIO)\n"
+                     "\t\t\tvruntime -= min_t(u64, vruntime, NSEC_PER_MSEC);\n")
+          else:
+              print("- fair.c: wakeup boost dilewati (WAKEUP_BOOST=false)")
+          PY
 
-          if ! grep -q "input_ok = !input_register_handler" "$VORPAL_C"; then
-            perl -0pi -e 's{\tif \(input_register_handler\(&rfx_input_handler\)\)\n\t\tpr_warn\("vorpal: input handler register failed \(touch boost off\)\\n"\);}{\tinput_ok = !input_register_handler(&rfx_input_handler);\n\tif (!input_ok)\n\t\tpr_warn("vorpal: input handler register failed (touch boost off)\\n");}' "$VORPAL_C"
-          fi
-
-          if ! grep -q "if (input_ok)" "$VORPAL_C"; then
-            perl -0pi -e 's{\tret = cpufreq_register_governor\(&vorpal_gov\);\n\tif \(ret\) \{\n\t\tinput_unregister_handler\(&rfx_input_handler\);\n\t\tcancel_delayed_work_sync\(&rfx_thermal_work\);\n\t\}}{\tret = cpufreq_register_governor(&vorpal_gov);\n\tif (ret) \{\n\t\tif (input_ok)\n\t\t\tinput_unregister_handler(&rfx_input_handler);\n\t\tcancel_delayed_work_sync(&rfx_thermal_work);\n\t\}}' "$VORPAL_C"
-          fi
-
-          if ! grep -q "bool input_ok;" "$VORPAL_C"; then
-            echo "ERROR: failed to inject 'bool input_ok;' into vorpal_gov_init()" >&2
-            exit 1
-          fi
-          if ! grep -q "input_ok = !input_register_handler" "$VORPAL_C"; then
-            echo "ERROR: failed to patch input_register_handler() call in vorpal_gov_init()" >&2
-            exit 1
-          fi
-          if ! grep -q "if (input_ok)" "$VORPAL_C"; then
-            echo "ERROR: failed to guard input_unregister_handler() in vorpal_gov_init() error path" >&2
-            exit 1
-          fi
-
-      - name: '⚙️ Inject Vorpal Gaming-Mode Bias into fair.c'
-        if: github.event.inputs.extraGovernor == 'reflex + vorpal'
-        shell: bash
-        working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
-        run: |
-          set -euo pipefail
-          FAIR_C="kernel/sched/fair.c"
-
-          if ! grep -q "extern int sched_gaming_active;" "$FAIR_C"; then
-            perl -0pi -e 's{(static unsigned int normalized_sysctl_sched_latency\s*=\s*6000000ULL;)}{$1\n\nextern int sched_gaming_active;\n\n#define GAMING_VRUNTIME_STRETCH\t\t4\n}' "$FAIR_C"
-          fi
-
-          if ! grep -q "GAMING_VRUNTIME_STRETCH - 1" "$FAIR_C"; then
-            perl -0pi -e 's{(\tcurr->vruntime \+= calc_delta_fair\(delta_exec, curr\);\n)(\tupdate_min_vruntime\(cfs_rq\);\n)}{$1\n\tif (unlikely(sched_gaming_active \&\& !entity_is_task(curr))) {\n\t\tcurr->vruntime += calc_delta_fair(delta_exec * (GAMING_VRUNTIME_STRETCH - 1), curr);\n\t} else if (unlikely(sched_gaming_active \&\& entity_is_task(curr) \&\&\n\t\t\t     curr->avg.load_avg < 100)) {\n\t\tcurr->vruntime += calc_delta_fair(delta_exec, curr);\n\t}\n$2}' "$FAIR_C"
-          fi
-
-          if ! grep -q "ideal_runtime / 2" "$FAIR_C"; then
-            perl -0pi -e 's{(\tdelta_exec = curr->sum_exec_runtime - curr->prev_sum_exec_runtime;\n)(\ttrace_android_rvh_check_preempt_tick)}{$1\n\tif (unlikely(sched_gaming_active) \&\& entity_is_task(curr)) {\n\t\tstruct task_struct *p = task_of(curr);\n\n\t\tif (p->static_prio > DEFAULT_PRIO \&\n\t\t    delta_exec > ideal_runtime / 2)\n\t\t\tresched_curr(rq_of(cfs_rq));\n\t}\n\n$2}' "$FAIR_C"
-          fi
-
-          if ! grep -q "NSEC_PER_MSEC" "$FAIR_C"; then
-            perl -0pi -e 's{(\tfor_each_sched_entity\(se\) \{\n\t\tcfs_rq = cfs_rq_of\(se\);\n\n)(\t\tupdate_load_avg\(cfs_rq, se, UPDATE_TG\);\n\t\tse_update_runnable\(se\);\n\t\tupdate_cfs_group\(se\);)}{$1\t\tif (unlikely(sched_gaming_active \&\& entity_is_task(se) \&\&\n\t\t\t     task_of(se)->static_prio <= DEFAULT_PRIO))\n\t\t\tse->vruntime -= min_t(u64, se->vruntime, NSEC_PER_MSEC);\n\n$2}' "$FAIR_C"
-          fi
-
-          if ! grep -q "Gaming task isolation" "$FAIR_C"; then
-            perl -0pi -e 's{(\tdelta = rq_clock_task\(env->src_rq\) - p->se\.exec_start;\n\n)(\treturn delta < \(s64\)sysctl_sched_migration_cost;\n\}\n)}{$1\t/* Gaming task isolation */\n\tif (sched_gaming_active) {\n\t\tif (capacity_orig_of(env->dst_cpu) < capacity_orig_of(env->src_cpu) \&\&\n\t\t    task_util(p) > (capacity_orig_of(env->src_cpu) >> 3))\n\t\t\treturn 1;\n\t\treturn delta < (s64)sysctl_sched_migration_cost * 2;\n\t}\n\n$2}' "$FAIR_C"
-          fi
-
-          for MARK in "extern int sched_gaming_active;" "GAMING_VRUNTIME_STRETCH - 1" "ideal_runtime / 2" "NSEC_PER_MSEC" "Gaming task isolation"; do
-            if ! grep -qF "$MARK" "$FAIR_C"; then
-              echo "ERROR: failed to inject fair.c gaming patch, missing marker: $MARK" >&2
-              exit 1
-            fi
+          # Verifikasi akhir: penanda unik + operator benar + sched_gaming_active terdefinisi sekali
+          for MARK in "cryo-gaming:decl" "cryo-gaming:update_curr" "cryo-gaming:preempt_tick" "cryo-gaming:task_hot"; do
+            grep -qF "$MARK" kernel/sched/fair.c || fail "patch fair.c tidak terpasang: $MARK"
           done
+          if [ "${WAKEUP_BOOST}" = "true" ]; then
+            grep -qF "cryo-gaming:place_entity" kernel/sched/fair.c || fail "patch wakeup boost tidak terpasang"
+          fi
+          grep -qE 'DEFAULT_PRIO &$' kernel/sched/fair.c && fail "operator '&' (bitwise) tersisa di fair.c, seharusnya '&&'"
+          for MARK in "bool input_ok;" "input_ok = !input_register_handler" "if (input_ok)"; do
+            grep -qF "$MARK" kernel/sched/cpufreq_vorpal.c || fail "fix Vorpal hilang: $MARK"
+          done
+          DEFS=$(grep -lE '^int sched_gaming_active;' kernel/sched/*.c | wc -l)
+          [ "$DEFS" = 1 ] || fail "sched_gaming_active harus didefinisikan tepat sekali di kernel/sched (ditemukan: $DEFS)"
+          echo "::endgroup::"
+
+          echo "✅ Reflex + Vorpal terpasang (wakeup boost: ${WAKEUP_BOOST}); governor default tetap diatur oleh step walt"
 
       - name: "🔒 Backport fixes (CVE-2026-43499 rtmutex + glibc 2.38 host tools)"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
@@ -966,6 +1009,38 @@ jobs:
             fi
           fi
           echo "::endgroup::"
+
+      - name: "🛠️ Fix clang -Wunsequenced-volatile (sched/topology jiffies)"
+        working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
+        run: |
+          set -euo pipefail
+          # sd_init() membaca `jiffies` (volatile) dua kali di satu initializer
+          # (.last_balance dan .next_decay_max_lb_cost). Clang baru menganggapnya
+          # "unsequenced accesses to volatile" dan -Werror menggagalkan build.
+          # Perbaikan: isi .next_decay_max_lb_cost dari .last_balance setelah
+          # initializer (nilainya sama, hanya satu akses volatile per titik urut).
+          # Idempotent: aman di re-run dan di source yang sudah benar.
+          python3 - <<'PY'
+          import re, sys
+          p = "kernel/sched/topology.c"
+          try:
+              t = open(p).read()
+          except FileNotFoundError:
+              print(f"ℹ️ {p} tidak ada, dilewati"); sys.exit(0)
+          pat = re.compile(r"^[ \t]*\.next_decay_max_lb_cost[ \t]*=[ \t]*jiffies,[ \t]*\n", re.M)
+          anchor = "\tsd_span = sched_domain_span(sd);\n"
+          if not pat.search(t):
+              print("✅ topology.c: tidak ada double-read jiffies di initializer (sudah benar), dilewati"); sys.exit(0)
+          if t.count(anchor) != 1:
+              print(f"::warning::topology.c: anchor sd_span ditemukan {t.count(anchor)}x, perbaikan tidak diterapkan"); sys.exit(0)
+          t = pat.sub("", t, count=1)
+          fix = ("\t/* clang: satu akses volatile ke jiffies per titik urut (-Wunsequenced-volatile) */\n"
+                 "\tsd->next_decay_max_lb_cost = sd->last_balance;\n\n")
+          t = t.replace(anchor, fix + anchor, 1)
+          open(p, "w").write(t)
+          print("✅ topology.c: .next_decay_max_lb_cost dipindah keluar dari initializer")
+          PY
+          grep -n 'next_decay_max_lb_cost' kernel/sched/topology.c || true
 
       - name: "🚄 Porting BBRv3 + PLB (patch)"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
@@ -2056,8 +2131,11 @@ jobs:
             printf '%s\n' \
               'KBUILD_CFLAGS += $(call cc-disable-warning,default-const-init-unsafe)' \
               'KBUILD_CFLAGS += $(call cc-disable-warning,uninitialized-const-pointer)' \
+              'KBUILD_CFLAGS += $(call cc-disable-warning,unsequenced-volatile)' \
               'KBUILD_CFLAGS += -Wno-implicit-function-declaration' \
               'KBUILD_CFLAGS += -Wno-sometimes-uninitialized' >> Makefile
+            # Host tools (modpost.c) dikompilasi gcc Ubuntu
+            echo 'KBUILD_HOSTCFLAGS += -Wno-discarded-qualifiers' >> Makefile
           else
             echo 'KBUILD_CFLAGS += -Wno-implicit-function-declaration' >> Makefile
           fi
@@ -2843,6 +2921,41 @@ jobs:
            echo "Build tools recorded:"
            cat out/dist/build_tools.txt || true
            
+      - name: "🧬 KPM: embed KernelPatch runtime ke Image (SukiSU-Nova)"
+        if: matrix.ksu == 'ksu' && env.KSU_MANAGER == 'SukiSU-Nova+KPM'
+        working-directory: ${{ env.WORK_DIR }}
+        run: |
+          set -euo pipefail
+          # CONFIG_KPM=y hanya membangun jembatan (sukisu_kpm_bridge) di sisi kernel.
+          # Jembatan itu memanggil handler KernelPatch lewat __arm64_sys_truncate; tanpa
+          # kpimg yang ditanam ke Image, probe gagal (-EOPNOTSUPP) dan manager
+          # menampilkan "KPM tidak didukung". Jadi Image harus di-patch dengan kptools.
+          IMG="out/dist/${OUTPUT_NAME}"
+          [ -s "$IMG" ] || { echo "::error::Image tidak ditemukan: $IMG"; exit 1; }
+          KP_DIR="${RUNNER_TEMP:-/tmp}/kp"; mkdir -p "$KP_DIR"
+
+          # Versi dikunci + checksum: ABI kpimg harus cocok dengan SukiSU-Nova (v2).
+          KP_TAG="0.14.0"
+          BASE="https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases/download/$KP_TAG"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$KP_DIR/kptools" "$BASE/kptools-linux"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$KP_DIR/kpimg"   "$BASE/kpimg"
+          printf '%s  %s\n' \
+            a6b912ca964d35427d7fbcd87273abac604970e9746fa0613362be971f07259d "$KP_DIR/kptools" \
+            ab020f31ca1c058603917e46d8a6691fbce0dd5cdc135a9cd8dc780e89472716 "$KP_DIR/kpimg" \
+            | sha256sum -c -
+          chmod +x "$KP_DIR/kptools"
+
+          # Superkey acak: jalur KPM SukiSU memakai magic kernel-only, bukan superkey.
+          SKEY=$(openssl rand -hex 16)
+          BEFORE=$(stat -c%s "$IMG")
+          "$KP_DIR/kptools" -p -i "$IMG" -k "$KP_DIR/kpimg" -s "$SKEY" -o "$IMG.kp" \
+            || { echo "::error::kptools gagal mem-patch $IMG (cek CONFIG_KALLSYMS/KALLSYMS_ALL di config)"; exit 1; }
+          AFTER=$(stat -c%s "$IMG.kp")
+          [ "$AFTER" -gt "$BEFORE" ] || { echo "::error::Image hasil patch tidak lebih besar ($BEFORE -> $AFTER), patch tidak terpasang"; exit 1; }
+          mv -f "$IMG.kp" "$IMG"
+          echo "✅ KPM aktif: $IMG ($BEFORE -> $AFTER byte, KernelPatch ${KP_TAG})"
+          echo "KernelPatch ${KP_TAG}" > out/dist/kpm_runtime.txt
+
       - name: "📤 Upload kernel artifact"
         uses: actions/upload-artifact@v7
         with:
