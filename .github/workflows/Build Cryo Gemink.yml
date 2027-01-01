@@ -83,11 +83,6 @@ on:
         required: false
         type: string
         default: ""
-      release_suffix:
-        description: "Optional release suffix (e.g. R5); use only letters, numbers, dots, underscores or hyphens. Empty = no suffix."
-        required: false
-        type: string
-        default: ""
                                   
       tickRate:
         description: "Kernel tick rate (Hz)"
@@ -158,13 +153,13 @@ jobs:
           (inputs.kernel_variant == 'noksu-gki' || inputs.kernel_variant == 'noksu-clo' || inputs.kernel_variant == 'noksu-all') && '["noksu"]' ||
           '["ksu","noksu"]' ) }}
     env:
-      KERNEL_TAG: TopazGaming${{ inputs.release_suffix != '' && format('-{0}', inputs.release_suffix) || '' }}${{ matrix.base == 'gki' && '-GKI' || '-CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }}
+      KERNEL_TAG: TopazGaming${{ matrix.base == 'gki' && '-GKI' || '-CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }}
       KERNEL_LOC_DIR: common_${{ matrix.base }}${{ matrix.ksu == 'noksu' && '_noksu' || '' }}
       KERNEL_NAME: ${{ matrix.base == 'gki' && 'common' || 'clo' }}
       KERNEL_REPO: https://github.com/Codename-riho/Kernel_builder.git
       KERNEL_BRANCH: ${{ matrix.base == 'gki' && 'google' || 'codelinaro' }}
       DEFCONFIG_NAME: gki_defconfig
-      LOCAL_VERSION: -TopazGaming${{ inputs.release_suffix != '' && format('-{0}', inputs.release_suffix) || '' }}
+      LOCAL_VERSION: -TopazGaming
       OUTPUT_NAME: Image.${{ matrix.base }}.${{ matrix.ksu }}
       WORK_DIR: ${{ github.workspace }}
       
@@ -177,15 +172,6 @@ jobs:
       KSU_REF: "${{ inputs.ksu_ref || '' }}"
 
     steps:        
-      - name: Validate release suffix
-        env:
-          RELEASE_SUFFIX: ${{ inputs.release_suffix }}
-        run: |
-          if [[ -n "$RELEASE_SUFFIX" && ! "$RELEASE_SUFFIX" =~ ^[A-Za-z0-9._-]{1,24}$ ]]; then
-            echo "::error::Release suffix must contain 1-24 letters, numbers, dots, underscores or hyphens (e.g. R5)."
-            exit 1
-          fi
-
       - name: Checkout workflow and local actions
         uses: actions/checkout@v6
         with:
@@ -3117,7 +3103,6 @@ jobs:
         if: needs.build-kernels.result == 'success'
         id: package
         env:
-          RELEASE_SUFFIX: ${{ inputs.release_suffix }}
           TOOLCHAIN_TYPE: ${{ inputs.toolchain_type || 'android-tools' }}
           LTO_INPUT: ${{ inputs.LtoOptimizations }}
           TICK_INPUT: ${{ inputs.tickRate }}
@@ -3212,7 +3197,7 @@ jobs:
 
           # Create ZIP
           DATE_WIB=$(TZ=Europe/Kyiv date +'%Y-%m-%d')
-          ZIP_NAME="TopazGaming${RELEASE_SUFFIX:+-$RELEASE_SUFFIX}-${DATE_WIB}.zip"
+          ZIP_NAME="TopazGaming-${DATE_WIB}.zip"
           cd AnyKernel3
           # anykernel.sh aborts unless SHA256SUMS covers the selected image
           sha256sum Image.* > SHA256SUMS
@@ -3228,7 +3213,7 @@ jobs:
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: TopazGaming${{ inputs.release_suffix != '' && format('-{0}', inputs.release_suffix) || '' }}-${{ steps.package.outputs.date_wib }}
+          name: TopazGaming-${{ steps.package.outputs.date_wib }}
           path: ${{ env.ZIP_NAME }}
           archive: false
           retention-days: 30
@@ -3248,7 +3233,6 @@ jobs:
       - name: "📱 Send to Telegram"
         if: ${{ !cancelled() }}
         env:
-          RELEASE_SUFFIX: ${{ inputs.release_suffix }}
           GH_TOKEN: ${{ github.token }}
           BUILD_RESULT: ${{ needs.build-kernels.result }}
           JOB_STATUS: ${{ job.status }}
@@ -3408,7 +3392,7 @@ jobs:
               "KSU Manager" "${MANAGER}" \
               "SUSFS" "${SUSFS_TEXT}" \
               "Droidspaces" "${DROIDSPACES_TEXT}" \
-              "Version" "TopazGaming${RELEASE_SUFFIX:+-$RELEASE_SUFFIX}-${DATE}" \
+              "Version" "TopazGaming-${DATE}" \
               "Build Tools" "${BUILD_TOOLS}")
 
             CLASSIC="<a href=\"${TITLE_URL}\"><b>Topaz Gaming · GKI + CLO</b></a>
