@@ -77,6 +77,11 @@ on:
         required: false
         type: string
         default: ""
+      release_suffix:
+        description: "Optional release suffix (e.g. R5); use only letters, numbers, dots, underscores or hyphens. Empty = no suffix."
+        required: false
+        type: string
+        default: ""
                                   
 jobs:
   build-kernels:
@@ -92,13 +97,13 @@ jobs:
           inputs.kernel_variant == 'noksu' && '["noksu"]' ||
           '["ksu","noksu"]' ) }}
     env:
-      KERNEL_TAG: TopazGKICA${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }}
+      KERNEL_TAG: TopazGKICA${{ inputs.release_suffix != '' && format('-{0}', inputs.release_suffix) || '' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }}
       KERNEL_LOC_DIR: common_${{ matrix.base }}${{ matrix.ksu == 'noksu' && '_noksu' || '' }}
       KERNEL_NAME: gkica
       KERNEL_REPO: https://github.com/Codename-riho/Kernel_builder.git
       KERNEL_BRANCH: GKICA
       DEFCONFIG_NAME: gki_defconfig
-      LOCAL_VERSION: -TopazGKICA
+      LOCAL_VERSION: -TopazGKICA${{ inputs.release_suffix != '' && format('-{0}', inputs.release_suffix) || '' }}
       OUTPUT_NAME: Image.${{ matrix.base }}.${{ matrix.ksu }}
       WORK_DIR: ${{ github.workspace }}
       
@@ -111,6 +116,15 @@ jobs:
       KSU_REF: "${{ inputs.ksu_ref || '' }}"
 
     steps:        
+      - name: Validate release suffix
+        env:
+          RELEASE_SUFFIX: ${{ inputs.release_suffix }}
+        run: |
+          if [[ -n "$RELEASE_SUFFIX" && ! "$RELEASE_SUFFIX" =~ ^[A-Za-z0-9._-]{1,24}$ ]]; then
+            echo "::error::Release suffix must contain 1-24 letters, numbers, dots, underscores or hyphens (e.g. R5)."
+            exit 1
+          fi
+
       - name: Checkout workflow and local actions
         uses: actions/checkout@v6
         with:
@@ -2741,6 +2755,8 @@ jobs:
       - name: "📦 Create kernel ZIP package"
         if: needs.build-kernels.result == 'success'
         id: package
+        env:
+          RELEASE_SUFFIX: ${{ inputs.release_suffix }}
         run: |
           set -e
 
@@ -2816,7 +2832,7 @@ jobs:
           
           # Create ZIP
           DATE_WIB=$(TZ=Europe/Kyiv date +'%Y-%m-%d')
-          ZIP_NAME="TopazGKICA-${DATE_WIB}.zip"
+          ZIP_NAME="TopazGKICA${RELEASE_SUFFIX:+-$RELEASE_SUFFIX}-${DATE_WIB}.zip"
           cd AnyKernel3
           # anykernel.sh aborts unless SHA256SUMS covers the selected image
           sha256sum Image.* > SHA256SUMS
@@ -2832,7 +2848,7 @@ jobs:
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: TopazGKICA-${{ steps.package.outputs.date_wib }}
+          name: TopazGKICA${{ inputs.release_suffix != '' && format('-{0}', inputs.release_suffix) || '' }}-${{ steps.package.outputs.date_wib }}
           path: ${{ env.ZIP_NAME }}
           archive: false
           retention-days: 30
@@ -2841,6 +2857,7 @@ jobs:
       - name: "📱 Send to Telegram"
         if: ${{ !cancelled() }}
         env:
+          RELEASE_SUFFIX: ${{ inputs.release_suffix }}
           GH_TOKEN: ${{ github.token }}
           BUILD_RESULT: ${{ needs.build-kernels.result }}
           JOB_STATUS: ${{ job.status }}
@@ -2972,7 +2989,7 @@ jobs:
               "KSU Manager" "${MANAGER}" \
               "SUSFS"       "${SUSFS_TEXT}" \
               "Droidspaces" "${DROIDSPACES_TEXT}" \
-              "Version" "TopazGKICA-${DATE}" \
+              "Version" "TopazGKICA${RELEASE_SUFFIX:+-$RELEASE_SUFFIX}-${DATE}" \
               "Build Tools" "${BUILD_TOOLS}")
 
             CLASSIC="<a href=\"${TITLE_URL}\"><b>Topaz Kernel · GKICA</b></a>
