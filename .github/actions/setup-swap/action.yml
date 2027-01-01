@@ -5,7 +5,7 @@ inputs:
   swap-size-gb:
     description: Swap size in GiB.
     required: false
-    default: "32"
+    default: "18"
   swappiness:
     description: Linux vm.swappiness value.
     required: false
