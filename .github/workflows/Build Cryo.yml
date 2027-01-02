@@ -1096,6 +1096,7 @@ jobs:
 
           PATCH_BASE="https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches"
           KSUN_MULTI_PATCH="$PATCH_BASE/ksun-add-more-managers-support-cryomod.patch"
+          KSUN_UPSTREAM_MULTI_PATCH="$PATCH_BASE/ksun-upstream-multi-manager.patch"
           OFFICIAL_MULTI_PATCH="$PATCH_BASE/ksu-official-multi-manager.patch"
           EXTRA_PATCH_URL=""
           
@@ -1133,6 +1134,7 @@ jobs:
               SETUP_BRANCH=dev
               DEFAULT_REF=dev
               NEED_SUSFS_PATCH=0
+              EXTRA_PATCH_URL="$KSUN_UPSTREAM_MULTI_PATCH"
               ;;
             KSUN-SUSFS|KernelSU-Next-pershoot)
               REPO="pershoot/KernelSU-Next"

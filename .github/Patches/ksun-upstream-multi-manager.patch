@@ -1,0 +1,2214 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dyatz <Codename-riho@github.com>
+Date: Sat, 2 Jan 2027 00:00:00 +0700
+Subject: [PATCH] kernel: add multi-manager support (hard cap 1, signature
+ re-check, revoke) for upstream KernelSU-Next
+
+Same feature set as ksun-add-more-managers-support-cryomod.patch (pershoot
+dev-susfs), ported to KernelSU-Next/KernelSU-Next dev (c0e44c7):
+
+- Trust list of 8 manager signatures, at most one verified manager crowned.
+- apk_sign.c single-hash matching + runtime dynamic signature list.
+- manager_identity.h slot array (cap 1); writers in throne_tracker.c using
+  ksu_uid_policy_mutex/generation/notify.
+- throne_tracker: signature revalidate + stale handling, negative cache
+  keyed by inode/size/mtime + dyn-sign generation, signature-priority
+  crowning, dynamic hand-over/withdraw. Entry point is upstream
+  track_throne() directly; is_lock_held() is provided locally in
+  throne_tracker.c (pershoot keeps it in the header).
+- Kbuild: KSU_NEXT_MANAGER_LIST replaces the upstream SIZE/HASH pair;
+  KSU_NEXT_MANAGER_EXTRA/TRACE/ALL_USERS preserved; package unpinned.
+- supercall: CHANGE_MANAGER_UID refused unless already crowned; uname
+  spoof helper added (ksu_toolkit_set_uname) since upstream has no toolkit
+  code; dispatch downstream ioctl translators (Nova/ReSukiSU/FinaSU)
+  ported with the upstream hook-mode helper (Tracepoint/Kprobes).
+- allowlist: skip umount for crowned manager via is_uid_manager().
+
+The pershoot patch is unchanged and remains the one for dev-susfs.
+---
+ kernel/Kbuild                     |  42 ++-
+ kernel/manager/apk_sign.c         | 317 ++++++++++++++++--
+ kernel/manager/apk_sign.h         |  30 ++
+ kernel/manager/manager_identity.h | 132 +++++++-
+ kernel/manager/throne_tracker.c   | 671 +++++++++++++++++++++++++++++++++++++-
+ kernel/manager/throne_tracker.h   |  24 ++
+ kernel/policy/allowlist.c         |   2 +-
+ kernel/supercall/dispatch.c       | 496 +++++++++++++++++++++++++++-
+ kernel/supercall/supercall.c      |  51 ++-
+ kernel/supercall/supercall.h      |   2 +
+ kernel/hook/syscall_hook_manager.c |   8 +++
+ kernel/hook/syscall_hook_manager.h |   1 +
+ uapi/supercall.h                 |   4 +++
+ 13 files changed, 1723 insertions(+), 70 deletions(-)
+
+diff --git a/kernel/Kbuild b/kernel/Kbuild
+index 17febd0..d300568 100644
+--- a/kernel/Kbuild
++++ b/kernel/Kbuild
+@@ -185,24 +185,48 @@ endif
+ KSU_NEW_DCACHE_FLUSH := $(shell grep -q __flush_dcache_area $(srctree)/arch/arm64/include/asm/cacheflush.h ; echo $$?)
+ $(info -- KernelSU-Next new DCACHE flush: $(KSU_NEW_DCACHE_FLUSH))
+ 
+-ifndef KSU_NEXT_MANAGER_SIZE
+-KSU_NEXT_MANAGER_SIZE := 0x3e6
++ifndef KSU_NEXT_MANAGER_LIST
++# KSUN, pershoot, KOWSU, MamboSU, Ksu, BakaSU/ReSukiSU, SukiSU-Nova, FinaSU
++KSU_NEXT_MANAGER_LIST := 0x3e6:79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7,0x338:f26471a28031130362bce7eebffb9a0b8afc3095f163ce0c75a309f03b644a1f,0x375:484fcba6e6c43b1fb09700633bf2fb4758f13cb0b2f4457b80d075084b26c588,0x384:a9462b8b98ea1ca7901b0cbdcebfaa35f0aa95e51b01d66e6b6d2c81b97746d8,0x033b:c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6,0x377:d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64,0x35c:947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef,0x02cc:2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458
+ endif
+ 
+-ifndef KSU_NEXT_MANAGER_HASH
+-KSU_NEXT_MANAGER_HASH := 79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7
++# Signature tambahan (<hex size>:<sha256 cert>, pisah koma) yang DITAMBAHKAN ke daftar di atas,
++# baik daftar bawaan maupun yang di-override. Hash manager yang belum dikenal muncul di dmesg:
++#   "manager candidate <apk>: cert size=0x.. sha256=<hash> not trusted"
++ifneq ($(strip $(KSU_NEXT_MANAGER_EXTRA)),)
++empty :=
++space := $(empty) $(empty)
++override KSU_NEXT_MANAGER_LIST := $(KSU_NEXT_MANAGER_LIST),$(subst $(space),,$(KSU_NEXT_MANAGER_EXTRA))
++$(info -- KernelSU-Next Manager extra signatures: $(KSU_NEXT_MANAGER_EXTRA))
+ endif
+ 
++# Log diagnosis per-APK (nama paket + hash sertifikat tiap app) senyap secara default.
++# KSU_MANAGER_TRACE=1 menyalakannya untuk build debug (CONFIG_KSU_DEBUG juga menyalakannya).
++ifdef KSU_MANAGER_TRACE
++ccflags-y += -DKSU_MANAGER_TRACE=1
++$(info -- KernelSU-Next Manager: per-APK trace log enabled)
++endif
++
++# Multi-manager: semua signature di atas dipercaya, tetapi paling banyak 1 manager aktif.
++# Secara default hanya owner (user 0) yang boleh memakai manager; set KSU_MANAGER_ALL_USERS=1 untuk semua user.
++ifdef KSU_MANAGER_ALL_USERS
++ccflags-y += -DKSU_MANAGER_ALL_USERS=1
++$(info -- KernelSU-Next Manager: accepted from all users)
++endif
++
++# Multi-manager: batas manager aktif di-hardcode 1 (manager_identity.h),
++# tidak bisa dinaikkan lewat flag build karena manager punya kontrol root penuh.
++
++# manager spoofed memakai package name acak: jangan pin package, scan semua APK
++override undefine KSU_MANAGER_PACKAGE
++
+ ifdef KSU_MANAGER_PACKAGE
+ ccflags-y += -DKSU_MANAGER_PACKAGE=\"$(KSU_MANAGER_PACKAGE)\"
+ $(info -- KernelSU-Next Manager package name: $(KSU_MANAGER_PACKAGE))
+ endif
+ 
+-$(info -- KernelSU-Next Manager signature size: $(KSU_NEXT_MANAGER_SIZE))
+-$(info -- KernelSU-Next Manager signature hash: $(KSU_NEXT_MANAGER_HASH))
+-
+-ccflags-y += -DEXPECTED_MANAGER_SIZE=$(KSU_NEXT_MANAGER_SIZE)
+-ccflags-y += -DEXPECTED_MANAGER_HASH=\"$(KSU_NEXT_MANAGER_HASH)\"
++$(info -- KernelSU-Next Manager signatures: $(KSU_NEXT_MANAGER_LIST))
++ccflags-y += -DKSU_NEXT_MANAGER_LIST=\"$(KSU_NEXT_MANAGER_LIST)\"
+ 
+ ccflags-y += -DKSU_NEW_DCACHE_FLUSH=$(KSU_NEW_DCACHE_FLUSH)
+ 
+diff --git a/kernel/manager/apk_sign.c b/kernel/manager/apk_sign.c
+index edec5bb..8816c18 100644
+--- a/kernel/manager/apk_sign.c
++++ b/kernel/manager/apk_sign.c
+@@ -3,7 +3,9 @@
+ #include <linux/fs.h>
+ #include <linux/gfp.h>
+ #include <linux/kernel.h>
++#include <linux/atomic.h>
+ #include <linux/limits.h>
++#include <linux/mutex.h>
+ #include <linux/slab.h>
+ #include <linux/version.h>
+ #ifdef CONFIG_KSU_DEBUG
+@@ -28,6 +30,12 @@ struct sdesc {
+ 	char ctx[];
+ };
+ 
++#define CERT_MAX_LENGTH 1024
++
++#ifndef KSU_NEXT_MANAGER_LIST
++#define KSU_NEXT_MANAGER_LIST ""
++#endif
++
+ static struct sdesc *init_sdesc(struct crypto_shash *alg)
+ {
+ 	struct sdesc *sdesc;
+@@ -96,8 +104,11 @@ static bool read_length_prefixed_end(struct file *fp, loff_t *pos, loff_t contai
+ 	return true;
+ }
+ 
+-static bool check_block(struct file *fp, loff_t *pos, loff_t block_end, unsigned expected_size,
+-			const char *expected_sha256)
++// Reads the first signer certificate out of a v2 signing block. The caller is
++// responsible for hashing/comparing it, so a single file open serves the whole
++// manager signature list.
++static bool read_block_certificate(struct file *fp, loff_t *pos, loff_t block_end,
++				   unsigned char *cert, unsigned int *cert_size)
+ {
+ 	loff_t signers_end, signer_end, signed_data_end, digests_end, certificates_end;
+ 	u32 certificate_size;
+@@ -117,36 +128,21 @@ static bool check_block(struct file *fp, loff_t *pos, loff_t block_end, unsigned
+ 	if (certificate_size > INT_MAX || certificate_size > (u64)(certificates_end - *pos))
+ 		return false;
+ 
+-#define CERT_MAX_LENGTH 1024
+-	if (certificate_size != expected_size)
+-		return false;
+-
+ 	if (certificate_size > CERT_MAX_LENGTH) {
+ 		pr_info("cert length overlimit\n");
+ 		return false;
+ 	}
+ 
+-	char cert[CERT_MAX_LENGTH];
+ 	if (!read_exact(fp, cert, certificate_size, pos, certificates_end))
+ 		return false;
+ 
+-	unsigned char digest[SHA256_DIGEST_SIZE];
+-	if (ksu_sha256(cert, certificate_size, digest)) {
+-		pr_info("sha256 error\n");
+-		return false;
+-	}
+-
+-	char hash_str[SHA256_DIGEST_SIZE * 2 + 1];
+-	hash_str[SHA256_DIGEST_SIZE * 2] = '\0';
+-
+-	bin2hex(hash_str, digest, SHA256_DIGEST_SIZE);
+-	pr_info("sha256: %s, expected: %s\n", hash_str, expected_sha256);
+-	return strcmp(expected_sha256, hash_str) == 0;
++	*cert_size = certificate_size;
++	return true;
+ }
+ 
+-static __always_inline bool check_v2_signature(char *path,
+-                                               unsigned expected_size,
+-                                               const char *expected_sha256)
++static __always_inline bool get_v2_certificate(char *path,
++					       unsigned char *cert,
++					       unsigned int *cert_size)
+ {
+ 	unsigned char buffer[0x10] = { 0 };
+ 	u32 cd_offset, cd_size;
+@@ -250,7 +246,7 @@ static __always_inline bool check_v2_signature(char *path,
+ 
+ 		if (id == 0x7109871au) {
+ 			v2_signing_blocks++;
+-			v2_signing_valid = check_block(fp, &pos, pair_end, expected_size, expected_sha256);
++			v2_signing_valid = read_block_certificate(fp, &pos, pair_end, cert, cert_size);
+ 		} else if (id != 0x42726577u) { // APK verity padding
+ 			// https://cs.android.com/android/platform/superproject/+/android-latest-release:tools/apksig/src/main/java/com/android/apksig/internal/apk/ApkSigningBlockUtils.java;l=102;drc=ebe4dfd4fd6550c949a6c7c2427484bf5e96500b
+ #ifdef CONFIG_KSU_DEBUG
+@@ -328,7 +324,280 @@ int get_pkg_from_apk_dir_path(char *pkg, const char *path)
+ 	return 0;
+ }
+ 
++static bool parse_hex_uint(const char **pp, unsigned int *out)
++{
++	const char *p = *pp;
++	unsigned int value = 0;
++	int digits = 0;
++
++	if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
++		p += 2;
++
++	for (;;) {
++		char c = *p;
++		int d;
++
++		if (c >= '0' && c <= '9')
++			d = c - '0';
++		else if (c >= 'a' && c <= 'f')
++			d = c - 'a' + 10;
++		else if (c >= 'A' && c <= 'F')
++			d = c - 'A' + 10;
++		else
++			break;
++
++		value = (value << 4) | d;
++		digits++;
++		p++;
++	}
++
++	if (!digits)
++		return false;
++
++	*pp = p;
++	*out = value;
++	return true;
++}
++
++// KSU_NEXT_MANAGER_LIST is "<hex size>:<sha256>,<hex size>:<sha256>,...".
++// Spaces, uppercase hashes and trailing commas are tolerated; malformed
++// entries are skipped instead of aborting the whole list. The certificate hash
++// uniquely identifies the signer, so the listed size is only informational and
++// is not part of the match (this also tolerates a mistyped size).
++// Returns the index of the matching entry in the build list, or -1. The
++// index is the priority rank used by the scan: earlier entries win.
++static int manager_list_index(const char *hash)
++{
++	const char *p = KSU_NEXT_MANAGER_LIST;
++	int idx = 0;
++
++	while (*p) {
++		unsigned int size;
++		char entry[SHA256_DIGEST_SIZE * 2 + 1];
++		int i;
++
++		while (*p == ' ' || *p == '\t' || *p == ',')
++			p++;
++		if (!*p)
++			break;
++
++		if (!parse_hex_uint(&p, &size))
++			goto next;
++		(void)size;
++
++		while (*p == ' ' || *p == '\t')
++			p++;
++		if (*p != ':')
++			goto next;
++		p++;
++		while (*p == ' ' || *p == '\t')
++			p++;
++
++		for (i = 0; i < SHA256_DIGEST_SIZE * 2; i++) {
++			char c = p[i];
++
++			if (c >= 'A' && c <= 'F')
++				c = c - 'A' + 'a';
++			if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
++				break;
++			entry[i] = c;
++		}
++
++		if (i != SHA256_DIGEST_SIZE * 2)
++			goto next;
++
++		entry[i] = '\0';
++		p += SHA256_DIGEST_SIZE * 2;
++
++		while (*p == ' ' || *p == '\t')
++			p++;
++		if (*p && *p != ',')
++			goto next;
++
++		if (strcmp(entry, hash) == 0)
++			return idx;
++		idx++; // only well-formed entries take part in the ranking
++
++next:
++		while (*p && *p != ',')
++			p++;
++		if (*p == ',')
++			p++;
++	}
++
++	return -1;
++}
++
++// Runtime ("dynamic") trusted signatures: set by root or the crowned manager
++// through the downstream dynamic manager ioctls. They only extend the trusted
++// list; they never raise the one-manager cap, and they are lost on reboot (the
++// manager / ksud pushes them again). Like the build list, the match is on the
++// certificate hash; the size is kept for GET only.
++static DEFINE_MUTEX(ksu_dyn_sign_lock);
++static struct ksu_dyn_sign ksu_dyn_signs[KSU_DYN_SIGN_MAX];
++static unsigned int ksu_dyn_sign_count;
++static atomic_t ksu_dyn_sign_gen = ATOMIC_INIT(1);
++
++unsigned int ksu_dyn_sign_generation(void)
++{
++	return (unsigned int)atomic_read(&ksu_dyn_sign_gen);
++}
++
++// Validate and normalise (lower case) one hash. 64 hex digits, NUL terminated.
++static bool dyn_hash_normalise(char *dst, const char *src)
++{
++	int i;
++
++	for (i = 0; i < SHA256_DIGEST_SIZE * 2; i++) {
++		char c = src[i];
++
++		if (c >= 'A' && c <= 'F')
++			c = c - 'A' + 'a';
++		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
++			return false;
++		dst[i] = c;
++	}
++	dst[i] = '\0';
++	return true;
++}
++
++// Replace the whole dynamic list. n == 0 wipes it. Duplicates are dropped.
++int ksu_dyn_sign_set(const struct ksu_dyn_sign *signs, unsigned int n)
++{
++	struct ksu_dyn_sign tmp[KSU_DYN_SIGN_MAX];
++	unsigned int i, j, cnt = 0;
++
++	if (n > KSU_DYN_SIGN_MAX)
++		return -E2BIG;
++
++	for (i = 0; i < n; i++) {
++		struct ksu_dyn_sign *d = &tmp[cnt];
++		bool dup = false;
++
++		if (signs[i].size < KSU_DYN_SIGN_MIN_SIZE || signs[i].size > KSU_DYN_SIGN_MAX_SIZE)
++			return -EINVAL;
++		if (!dyn_hash_normalise(d->hash, signs[i].hash))
++			return -EINVAL;
++		d->size = signs[i].size;
++
++		for (j = 0; j < cnt; j++) {
++			if (!strcmp(tmp[j].hash, d->hash)) {
++				dup = true;
++				break;
++			}
++		}
++		if (!dup)
++			cnt++;
++	}
++
++	mutex_lock(&ksu_dyn_sign_lock);
++	memcpy(ksu_dyn_signs, tmp, sizeof(tmp[0]) * cnt);
++	ksu_dyn_sign_count = cnt;
++	// bump under the lock: a scan that sees the new generation sees the new list
++	atomic_inc(&ksu_dyn_sign_gen);
++	mutex_unlock(&ksu_dyn_sign_lock);
++
++	pr_info("dynamic manager signatures: %u registered\n", cnt);
++	return 0;
++}
++
++// Copy up to max entries out, returns the number of registered signatures
++unsigned int ksu_dyn_sign_get(struct ksu_dyn_sign *out, unsigned int max)
++{
++	unsigned int cnt, n;
++
++	mutex_lock(&ksu_dyn_sign_lock);
++	cnt = ksu_dyn_sign_count;
++	n = min(cnt, max);
++	if (n)
++		memcpy(out, ksu_dyn_signs, sizeof(out[0]) * n);
++	mutex_unlock(&ksu_dyn_sign_lock);
++	return cnt;
++}
++
++// Index of the matching dynamic signature, or -1.
++static int dyn_list_index(const char *hash)
++{
++	unsigned int i;
++	int hit = -1;
++
++	mutex_lock(&ksu_dyn_sign_lock);
++	for (i = 0; i < ksu_dyn_sign_count; i++) {
++		if (!strcmp(ksu_dyn_signs[i].hash, hash)) {
++			hit = (int)i;
++			break;
++		}
++	}
++	mutex_unlock(&ksu_dyn_sign_lock);
++	return hit;
++}
++
++#if defined(CONFIG_KSU_DEBUG) || defined(KSU_MANAGER_TRACE)
++#define KSU_TRACE_CANDIDATES 1
++#endif
++
++enum ksu_sign_src is_manager_apk_src_rank(char *path, int *rank)
++{
++	int build_idx, dyn_idx;
++	unsigned char cert[CERT_MAX_LENGTH];
++	unsigned int cert_size = 0;
++	unsigned char digest[SHA256_DIGEST_SIZE];
++	char hash_str[SHA256_DIGEST_SIZE * 2 + 1];
++
++	if (rank)
++		*rank = KSU_SIGN_RANK_NONE;
++
++	// Read and hash the certificate once, then compare against the whole list.
++	if (!get_v2_certificate(path, cert, &cert_size)) {
++		// no v2 signing block, a v3-only signature or a certificate over
++		// CERT_MAX_LENGTH: such an APK can never be matched against the list
++#ifdef KSU_TRACE_CANDIDATES
++		pr_info("manager candidate %s: no usable v2 certificate\n", path);
++#endif
++		return KSU_SIGN_NONE;
++	}
++
++	if (ksu_sha256(cert, cert_size, digest)) {
++		pr_info("sha256 error\n");
++		return KSU_SIGN_NONE;
++	}
++
++	hash_str[SHA256_DIGEST_SIZE * 2] = '\0';
++	bin2hex(hash_str, digest, SHA256_DIGEST_SIZE);
++
++	build_idx = manager_list_index(hash_str);
++	if (build_idx >= 0) {
++		pr_info("KernelSU: matched manager APK: %s (size=0x%x, rank=%d)\n", path, cert_size, build_idx);
++		if (rank)
++			*rank = build_idx;
++		return KSU_SIGN_BUILD;
++	}
++
++	dyn_idx = dyn_list_index(hash_str);
++	if (dyn_idx >= 0) {
++		pr_info("KernelSU: matched dynamic manager APK: %s (size=0x%x, rank=%d)\n", path, cert_size,
++			KSU_SIGN_RANK_DYNAMIC_BASE + dyn_idx);
++		if (rank)
++			*rank = KSU_SIGN_RANK_DYNAMIC_BASE + dyn_idx;
++		return KSU_SIGN_DYNAMIC;
++	}
++
++	// Per-APK trace (package names and certificate hashes of every installed app):
++	// silent by default. Debug builds (CONFIG_KSU_DEBUG) or KSU_MANAGER_TRACE=1
++	// print it; the hash is exactly what goes into KSU_NEXT_MANAGER_EXTRA.
++#ifdef KSU_TRACE_CANDIDATES
++	pr_info("manager candidate %s: cert size=0x%x sha256=%s not trusted\n",
++		path, cert_size, hash_str);
++#endif
++	return KSU_SIGN_NONE;
++}
++
++enum ksu_sign_src is_manager_apk_src(char *path)
++{
++	return is_manager_apk_src_rank(path, NULL);
++}
++
+ bool is_manager_apk(char *path)
+ {
+-	return check_v2_signature(path, EXPECTED_MANAGER_SIZE, EXPECTED_MANAGER_HASH);
++	return is_manager_apk_src(path) != KSU_SIGN_NONE;
+ }
+diff --git a/kernel/manager/apk_sign.h b/kernel/manager/apk_sign.h
+index 585b72b..bcb0d15 100644
+--- a/kernel/manager/apk_sign.h
++++ b/kernel/manager/apk_sign.h
+@@ -3,7 +3,37 @@
+ 
+ #include <linux/types.h>
+ 
++#define KSU_DYN_SIGN_MAX 16
++#define KSU_DYN_SIGN_MIN_SIZE 0x100
++#define KSU_DYN_SIGN_MAX_SIZE 0x1000
++
++struct ksu_dyn_sign {
++	u32 size; /* certificate length, informational */
++	char hash[65]; /* lower case hex SHA-256 of the certificate */
++};
++
++enum ksu_sign_src {
++	KSU_SIGN_NONE = 0,
++	KSU_SIGN_BUILD, /* KSU_NEXT_MANAGER_LIST / _EXTRA */
++	KSU_SIGN_DYNAMIC, /* registered at runtime */
++};
++
++// Priority rank of a trusted signature for the plain (non hand-over) scan:
++// lower wins. Dynamic signatures (registered at runtime) outrank the build
++// list; within the build list the KSU_NEXT_MANAGER_LIST order decides, so
++// crowning does not depend on /data/app directory traversal order.
++#define KSU_SIGN_RANK_DYNAMIC_BASE (-1000)
++#define KSU_SIGN_RANK_NONE 1000000
++
+ bool is_manager_apk(char *path);
++enum ksu_sign_src is_manager_apk_src(char *path);
++/* As is_manager_apk_src(), plus the priority rank of the matching signature
++ * (KSU_SIGN_RANK_NONE when src is KSU_SIGN_NONE). rank may be NULL. */
++enum ksu_sign_src is_manager_apk_src_rank(char *path, int *rank);
++
++int ksu_dyn_sign_set(const struct ksu_dyn_sign *signs, unsigned int n);
++unsigned int ksu_dyn_sign_get(struct ksu_dyn_sign *out, unsigned int max);
++unsigned int ksu_dyn_sign_generation(void);
+ int get_pkg_from_apk_dir_path(char *pkg, const char *path);
+ 
+ #endif
+diff --git a/kernel/manager/manager_identity.h b/kernel/manager/manager_identity.h
+index 5e79e0b..9a2ac4c 100644
+--- a/kernel/manager/manager_identity.h
++++ b/kernel/manager/manager_identity.h
+@@ -1,11 +1,24 @@
+ #ifndef __KSU_H_MANAGER_IDENTITY
+ #define __KSU_H_MANAGER_IDENTITY
+ 
++#include <linux/compiler.h>
+ #include <linux/cred.h>
++#include <linux/sched.h>
+ #include <linux/types.h>
+ 
+ #define KSU_INVALID_APPID -1
+ #define KSU_PER_USER_RANGE 100000
++// Multi-manager: at most 1 verified manager is active at once. The manager
++// has full root control, so the limit is a hard cap: it cannot be raised with a
++// build flag (any -DKSU_MAX_MANAGERS=<n> is discarded).
++#ifdef KSU_MAX_MANAGERS
++#undef KSU_MAX_MANAGERS
++#endif
++#define KSU_MAX_MANAGERS 1
++
++// Only real app UIDs can be crowned (FIRST_APPLICATION_UID..LAST_APPLICATION_UID)
++#define KSU_FIRST_APP_APPID 10000
++#define KSU_LAST_APP_APPID 19999
+ 
+ #ifdef CONFIG_KSU_DISABLE_MANAGER
+ static inline bool ksu_is_manager_appid_valid()
+@@ -36,35 +49,132 @@ static inline void ksu_set_manager_appid(uid_t appid)
+ static inline void ksu_invalidate_manager_uid()
+ {
+ }
++
++static inline bool ksu_add_manager_appid(uid_t appid)
++{
++    (void)appid;
++    return true;
++}
++
++static inline void ksu_remove_manager_appid(uid_t appid)
++{
++    (void)appid;
++}
++
++static inline uid_t ksu_manager_appid_at(int idx)
++{
++    (void)idx;
++    return KSU_INVALID_APPID;
++}
++
++static inline int ksu_manager_appid_count(void)
++{
++    return 1;
++}
++
++static inline int ksu_manager_slot_of(uid_t appid)
++{
++    (void)appid;
++    return -1;
++}
+ #else
+-extern uid_t ksu_manager_appid; // DO NOT DIRECT USE
++// Slots are only written under throne_tracker_mutex (and ksu_uid_policy_mutex,
++// see throne_tracker.c); readers are lockless.
++extern uid_t ksu_manager_appids[KSU_MAX_MANAGERS]; // DO NOT DIRECT USE
+ 
+-static inline bool ksu_is_manager_appid_valid()
++static inline uid_t ksu_manager_appid_at(int idx)
+ {
+-    return READ_ONCE(ksu_manager_appid) != KSU_INVALID_APPID;
++    return READ_ONCE(ksu_manager_appids[idx]);
+ }
+ 
+-static inline bool is_manager()
++static inline int ksu_manager_appid_count(void)
++{
++    int i, n = 0;
++
++    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++        if (ksu_manager_appid_at(i) != KSU_INVALID_APPID)
++            n++;
++    }
++    return n;
++}
++
++static inline bool ksu_is_manager_appid_valid()
+ {
+-    return unlikely(READ_ONCE(ksu_manager_appid) == current_uid().val % KSU_PER_USER_RANGE);
++    return ksu_manager_appid_count() > 0;
+ }
+ 
+ static inline bool is_uid_manager(uid_t uid)
+ {
+-    return unlikely(READ_ONCE(ksu_manager_appid) == uid % KSU_PER_USER_RANGE);
++    int i;
++
++#ifndef KSU_MANAGER_ALL_USERS
++    // Only the owner (user 0) counts: copies of a manager in secondary
++    // users / dual apps are not accepted
++    if (uid / KSU_PER_USER_RANGE != 0)
++        return false;
++#endif
++    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++        uid_t appid = ksu_manager_appid_at(i);
++
++        if (appid == KSU_INVALID_APPID)
++            continue;
++        // Slots hold the plain app id (as listed in packages.list), so the
++        // match is done on the app id part of the uid
++        if (appid == uid % KSU_PER_USER_RANGE)
++            return true;
++    }
++    return false;
+ }
+ 
+-static inline uid_t ksu_get_manager_appid()
++// Driver call protection: every manager-only driver call goes through here.
++// Besides the uid match, the caller must be a plain app process: no kernel
++// thread and no uid switching (euid must equal uid).
++static inline bool is_manager()
+ {
+-    return READ_ONCE(ksu_manager_appid);
++    uid_t uid = current_uid().val;
++
++    if (!is_uid_manager(uid))
++        return false;
++    return !(current->flags & PF_KTHREAD) && current_euid().val == uid;
+ }
+ 
+-void ksu_set_manager_appid(uid_t appid);
++// First crowned manager (kept for callers that only know about one manager)
++static inline uid_t ksu_get_manager_appid()
++{
++    int i;
+ 
+-static inline void ksu_invalidate_manager_uid()
++    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++        uid_t appid = ksu_manager_appid_at(i);
++
++        if (appid != KSU_INVALID_APPID)
++            return appid;
++    }
++    return KSU_INVALID_APPID;
++}
++
++// Slot index of a crowned manager, or -1 when appid is not crowned
++static inline int ksu_manager_slot_of(uid_t appid)
+ {
+-    ksu_set_manager_appid(KSU_INVALID_APPID);
++    int i;
++
++    if (appid == KSU_INVALID_APPID)
++        return -1;
++    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++        if (ksu_manager_appid_at(i) == appid)
++            return i;
++    }
++    return -1;
+ }
++
++// The writers live in throne_tracker.c: they take ksu_uid_policy_mutex, bump the
++// uid policy generation and wake the snapshot readers, like upstream's
++// ksu_set_manager_appid() does.
++// Crown one more manager. Returns false when all slots are taken or appid is not an app uid.
++bool ksu_add_manager_appid(uid_t appid);
++void ksu_remove_manager_appid(uid_t appid);
++void ksu_invalidate_manager_uid(void);
++// Old single-manager semantic: replace every crowned manager with this one
++void ksu_set_manager_appid(uid_t appid);
+ #endif
+ 
+ #endif // __KSU_H_MANAGER_IDENTITY
+diff --git a/kernel/manager/throne_tracker.c b/kernel/manager/throne_tracker.c
+index d0b0c0c..8256ebd 100644
+--- a/kernel/manager/throne_tracker.c
++++ b/kernel/manager/throne_tracker.c
+@@ -4,8 +4,10 @@
+ #include "util.h"
+ #include <linux/err.h>
+ #include <linux/fs.h>
++#include <linux/stat.h>
+ #include <linux/list.h>
+ #include <linux/slab.h>
++#include <linux/spinlock.h>
+ #include <linux/string.h>
+ #include <linux/types.h>
+ #include <linux/version.h>
+@@ -19,28 +21,325 @@
+ 
+ static DEFINE_MUTEX(throne_tracker_mutex);
+ 
+-uid_t ksu_manager_appid = KSU_INVALID_APPID;
++#ifndef CONFIG_KSU_DISABLE_MANAGER
++uid_t ksu_manager_appids[KSU_MAX_MANAGERS] = { [0 ... KSU_MAX_MANAGERS - 1] = KSU_INVALID_APPID };
++#endif
+ 
+-void ksu_set_manager_appid(uid_t appid)
++#ifndef CONFIG_KSU_DISABLE_MANAGER
++// Slot writers. Every change of the crowned set goes through ksu_uid_policy_mutex,
++// bumps the uid policy generation and notifies the snapshot readers after unlock
++// (same contract as upstream's single-slot ksu_set_manager_appid()).
++bool ksu_add_manager_appid(uid_t appid)
++{
++    int i, free_slot = -1;
++    bool ok = true, changed = false;
++
++    // slots hold plain app ids only: anything with a user prefix, a system uid,
++    // a shared uid or an isolated uid is never crowned
++    if (appid < KSU_FIRST_APP_APPID || appid > KSU_LAST_APP_APPID)
++        return false;
++
++    mutex_lock(&ksu_uid_policy_mutex);
++    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++        uid_t cur = ksu_manager_appid_at(i);
++
++        if (cur == appid)
++            goto out; // already crowned
++        if (cur == KSU_INVALID_APPID && free_slot < 0)
++            free_slot = i;
++    }
++    if (free_slot < 0) {
++        ok = false;
++        goto out;
++    }
++    WRITE_ONCE(ksu_manager_appids[free_slot], appid);
++    ksu_uid_policy_changed();
++    changed = true;
++out:
++    mutex_unlock(&ksu_uid_policy_mutex);
++
++    if (changed)
++        ksu_uid_policy_notify();
++    return ok;
++}
++
++void ksu_remove_manager_appid(uid_t appid)
++{
++    int i;
++    bool changed = false;
++
++    mutex_lock(&ksu_uid_policy_mutex);
++    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++        if (ksu_manager_appid_at(i) == appid) {
++            WRITE_ONCE(ksu_manager_appids[i], KSU_INVALID_APPID);
++            changed = true;
++        }
++    }
++    if (changed)
++        ksu_uid_policy_changed();
++    mutex_unlock(&ksu_uid_policy_mutex);
++
++    if (changed)
++        ksu_uid_policy_notify();
++}
++
++void ksu_invalidate_manager_uid(void)
+ {
+-    bool changed;
++    int i;
++    bool changed = false;
+ 
+     mutex_lock(&ksu_uid_policy_mutex);
+-    changed = ksu_manager_appid != appid;
+-    if (changed) {
+-        WRITE_ONCE(ksu_manager_appid, appid);
++    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++        if (ksu_manager_appid_at(i) != KSU_INVALID_APPID) {
++            WRITE_ONCE(ksu_manager_appids[i], KSU_INVALID_APPID);
++            changed = true;
++        }
++    }
++    if (changed)
+         ksu_uid_policy_changed();
++    mutex_unlock(&ksu_uid_policy_mutex);
++
++    if (changed)
++        ksu_uid_policy_notify();
++}
++
++void ksu_set_manager_appid(uid_t appid)
++{
++    int i;
++    bool changed = false, present = false;
++
++    // One locked replacement instead of invalidate()+add(): a single policy
++    // generation bump and no window with no crowned manager in between.
++    // An out-of-range appid behaves like KSU_INVALID_APPID (clear all),
++    // matching ksu_add_manager_appid()'s refusal.
++    if (appid != KSU_INVALID_APPID && (appid < KSU_FIRST_APP_APPID || appid > KSU_LAST_APP_APPID))
++        appid = KSU_INVALID_APPID;
++
++    mutex_lock(&ksu_uid_policy_mutex);
++    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++        if (ksu_manager_appid_at(i) == appid && appid != KSU_INVALID_APPID)
++            present = true;
+     }
++    for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++        uid_t want = (!present && i == 0) ? appid : (present && ksu_manager_appid_at(i) == appid ? appid : KSU_INVALID_APPID);
++
++        if (ksu_manager_appid_at(i) != want) {
++            WRITE_ONCE(ksu_manager_appids[i], want);
++            changed = true;
++        }
++    }
++    if (changed)
++        ksu_uid_policy_changed();
+     mutex_unlock(&ksu_uid_policy_mutex);
+ 
+     if (changed)
+         ksu_uid_policy_notify();
+ }
++#endif
++
++#ifndef KSU_MANAGER_PACKAGE
++// number of packages seen by the last track_throne() run, used to decide when to rescan
++static size_t last_pkg_count;
++#endif
+ 
+ #define DATA_PATH_LEN 384 // 384 is enough for /data/app/<package>/base.apk
+ 
++#ifndef CONFIG_KSU_DISABLE_MANAGER
++// APK each crowned manager was verified against (same index as ksu_manager_appids).
++// Only written under throne_tracker_mutex.
++static char manager_apk[KSU_MAX_MANAGERS][DATA_PATH_LEN];
++// Package each crowned manager was verified for: a slot is only kept while this
++// package still owns the uid, so a different package that ends up with the
++// same uid never inherits it. Only written under throne_tracker_mutex.
++static char manager_pkg[KSU_MAX_MANAGERS][KSU_MAX_PACKAGE_NAME];
++static u64 manager_ino[KSU_MAX_MANAGERS];
++static struct timespec64 manager_mtime[KSU_MAX_MANAGERS];
++static loff_t manager_size[KSU_MAX_MANAGERS];
++// The verified APK of a crowned manager is gone (app update/reinstall) and has not
++// been verified again yet. The slot stays crowned while the rescan looks for the
++// new APK, so a manager process that starts right now still gets its driver fd
++// (that fd is only installed at process start). Anything still stale after the
++// rescan is revoked. Only written under throne_tracker_mutex.
++static bool manager_stale[KSU_MAX_MANAGERS];
++// Crowned through an explicit hand-over (dynamic manager ioctls), not by the
++// plain scan. Only written under throne_tracker_mutex.
++static bool manager_granted[KSU_MAX_MANAGERS];
++// Dynamic signature list generation the slot was last verified against: a change
++// of the list forces a full re-verification instead of the inode/mtime shortcut.
++static unsigned int manager_dyn_gen[KSU_MAX_MANAGERS];
++// Snapshot of that generation taken when a scan starts. Verification can only
++// use a list that is newer than the snapshot, so a slot is at worst re-checked
++// once more, never trusted on an outdated list.
++static unsigned int scan_dyn_gen;
++
++// Hand-over requests, consumed by the next scan (see ksu_manager_takeover())
++static atomic_t manager_takeover_pending = ATOMIC_INIT(0);
++static atomic_t manager_takeover_pref = ATOMIC_INIT(-1);
++static atomic_t manager_withdraw_pending = ATOMIC_INIT(0);
++
++// State of the scan that is running (throne_tracker_mutex held)
++static bool scan_takeover;
++static uid_t scan_preferred = KSU_INVALID_APPID;
++static uid_t scan_exclude = KSU_INVALID_APPID;
++static enum ksu_sign_src scan_src;
++
++// Free a slot together with everything remembered about it (throne_tracker_mutex held)
++static inline void revoke_manager_slot(int slot)
++{
++	ksu_remove_manager_appid(ksu_manager_appid_at(slot));
++	manager_apk[slot][0] = '\0';
++	manager_pkg[slot][0] = '\0';
++	manager_ino[slot] = 0;
++	memset(&manager_mtime[slot], 0, sizeof(manager_mtime[slot]));
++	manager_size[slot] = 0;
++	manager_stale[slot] = false;
++	WRITE_ONCE(manager_granted[slot], false); // also read lockless (granted_appid)
++}
++
++// Remember the verified APK/package of a slot. Kept out of line on purpose:
++// struct kstat + struct path would otherwise be inlined into the callers and, via
++// track_throne_function(), into throne_tracker_thread()'s stack frame.
++static noinline_for_stack void manager_remember_apk(int slot, const char *apk, const char *pkg)
++{
++	struct path apk_path;
++
++	strscpy(manager_apk[slot], apk, DATA_PATH_LEN);
++	strscpy(manager_pkg[slot], pkg, KSU_MAX_PACKAGE_NAME);
++	manager_stale[slot] = false;
++	manager_dyn_gen[slot] = scan_dyn_gen;
++	if (kern_path(apk, 0, &apk_path) == 0) {
++		struct kstat st;
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
++		if (vfs_getattr(&apk_path, &st, STATX_BASIC_STATS, AT_STATX_SYNC_AS_STAT) == 0)
++#else
++		if (vfs_getattr(&apk_path, &st) == 0)
++#endif
++		{
++			manager_ino[slot] = st.ino;
++			manager_mtime[slot] = st.mtime;
++			manager_size[slot] = st.size;
++		}
++		path_put(&apk_path);
++	}
++}
++
++bool ksu_manager_request(uid_t uid)
++{
++	if (ksu_manager_slot_of(uid) >= 0)
++		return true;
++
++	// Read-only on purpose: this runs outside throne_tracker_mutex, so it must not
++	// write the slots (it could revoke a manager that is being crowned right now)
++	pr_debug("manager request for uid %u refused: not a crowned manager\n", uid);
++	return false;
++}
++
++// The dynamic signature list changed: re-verify the crowned manager against it
++// (it is revoked when it was only trusted through a signature that is gone).
++void ksu_manager_dyn_changed(void)
++{
++	track_throne(false);
++}
++
++// Hand the single manager slot over to a verified APK. appid is the app that
++// must receive it, or KSU_INVALID_APPID for "any APK trusted through the dynamic
++// signature list". Nothing is revoked until that APK has been found and its
++// signature verified by the scan, so a request that cannot be satisfied leaves
++// the current manager untouched.
++void ksu_manager_takeover(uid_t appid)
++{
++	atomic_set(&manager_takeover_pref, (int)appid);
++	atomic_set(&manager_takeover_pending, 1);
++	track_throne(false);
++}
++
++// The explicit hand-over is withdrawn: drop the manager that got its slot that
++// way and let the plain scan pick again (without that app).
++void ksu_manager_takeover_withdraw(void)
++{
++	atomic_set(&manager_withdraw_pending, 1);
++	track_throne(false);
++}
++
++// App id of the manager crowned through a hand-over, or KSU_INVALID_APPID
++uid_t ksu_manager_granted_appid(void)
++{
++	int i;
++
++	for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++		uid_t appid = ksu_manager_appid_at(i);
++
++		if (appid != KSU_INVALID_APPID && READ_ONCE(manager_granted[i]))
++			return appid;
++	}
++	return KSU_INVALID_APPID;
++}
++#endif
++
+ static char cached_manager_apk_path[DATA_PATH_LEN];
+ 
++// Negative cache: with no pinned package name a rescan opens and
++// signature-checks every installed base.apk. An APK that already failed
++// verification is skipped while its on-disk identity (inode+size+mtime)
++// is unchanged -- an update/reinstall changes at least the mtime, so a
++// real manager update can never be hidden. The dynamic-signature
++// generation is part of the key: registering or wiping a dynamic manager
++// changes the generation and therefore re-verifies every cached APK, so
++// a newly trusted signature is never masked by a stale negative entry.
++// Only used from search_manager(), i.e. under throne_tracker_mutex.
++#define NEGCACHE_SIZE 256
++static u64 negcache[NEGCACHE_SIZE];
++static unsigned int negcache_next;
++
++static u64 negcache_key(const struct kstat *st, unsigned int dyn_gen)
++{
++	u64 h = (u64)st->ino;
++
++	h = h * 1099511628211ULL ^ (u64)st->size;
++	h = h * 1099511628211ULL ^ (u64)st->mtime.tv_sec;
++	h = h * 1099511628211ULL ^ (u64)st->mtime.tv_nsec;
++	h = h * 1099511628211ULL ^ (u64)dyn_gen;
++	return h ?: 1; // 0 means "empty slot"
++}
++
++static bool negcache_contains(u64 key)
++{
++	int i;
++
++	for (i = 0; i < NEGCACHE_SIZE; i++) {
++		if (negcache[i] == key)
++			return true;
++	}
++	return false;
++}
++
++static void negcache_add(u64 key)
++{
++	negcache[negcache_next] = key;
++	negcache_next = (negcache_next + 1) % NEGCACHE_SIZE;
++}
++
++static bool negcache_stat(const char *apk_path, unsigned int dyn_gen, u64 *key)
++{
++	struct path p;
++	struct kstat st;
++	int ret;
++
++	if (kern_path(apk_path, 0, &p))
++		return false;
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
++	ret = vfs_getattr(&p, &st, STATX_BASIC_STATS, AT_STATX_SYNC_AS_STAT);
++#else
++	ret = vfs_getattr(&p, &st);
++#endif
++	path_put(&p);
++	if (ret)
++		return false;
++
++	*key = negcache_key(&st, dyn_gen);
++	return true;
++}
++
+ #define SYSTEM_PACKAGES_LIST_PATH "/data/system/packages.list"
+ 
+ struct uid_data {
+@@ -49,7 +348,8 @@ struct uid_data {
+ 	char package[KSU_MAX_PACKAGE_NAME];
+ };
+ 
+-static void crown_manager(const char *apk, struct list_head *uid_data)
++// Returns true when the package of this APK now holds (or already held) a manager slot
++static bool crown_manager(const char *apk, struct list_head *uid_data)
+ {
+ 	struct list_head *list = (struct list_head *)uid_data;
+ 	struct uid_data *np;
+@@ -69,7 +369,7 @@ static void crown_manager(const char *apk, struct list_head *uid_data)
+ 
+ 	if (get_pkg_from_apk_dir_path(pkg, dir_path) < 0) {
+ 		pr_err("Failed to get package name from apk dir path: %s\n", dir_path);
+-		return;
++		return false;
+ 	}
+ 	pr_info("manager pkg: %s\n", pkg);
+ 	target_pkg = pkg;
+@@ -77,11 +377,53 @@ static void crown_manager(const char *apk, struct list_head *uid_data)
+ 
+ 	list_for_each_entry (np, list, list) {
+ 		if (strncmp(np->package, target_pkg, KSU_MAX_PACKAGE_NAME) == 0) {
+-			pr_info("Crowning manager: %s(uid=%d)\n", target_pkg, np->uid);
+-			ksu_set_manager_appid(np->uid);
++			pr_debug("Crowning manager: %s(uid=%d)\n", target_pkg, np->uid);
++			if (scan_exclude != KSU_INVALID_APPID && np->uid == scan_exclude)
++				break; // just withdrawn by the user: not again in this scan
++			if (scan_takeover) {
++				int i;
++
++				// only the requested app (or, without one, an APK trusted through
++				// the dynamic list) may take the slot over
++				if (scan_preferred != KSU_INVALID_APPID ? np->uid != scan_preferred :
++									scan_src != KSU_SIGN_DYNAMIC)
++					break;
++				if (ksu_manager_slot_of(np->uid) >= 0) {
++					int slot = ksu_manager_slot_of(np->uid);
++
++					// The verified APK may already own the slot. A successful
++					// explicit grant must still be visible to GET_MANAGERS.
++					WRITE_ONCE(manager_granted[slot], true);
++					return true;
++				}
++				// refuse before revoking anything: the current manager must not be
++				// lost to a request that cannot be crowned anyway
++				if (np->uid < KSU_FIRST_APP_APPID || np->uid > KSU_LAST_APP_APPID)
++					break;
++				for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++					if (ksu_manager_appid_at(i) != KSU_INVALID_APPID) {
++						pr_info("manager hand-over: uid %u replaces uid %u\n",
++							np->uid, ksu_manager_appid_at(i));
++						revoke_manager_slot(i);
++					}
++				}
++			}
++			if (!ksu_add_manager_appid(np->uid)) {
++				pr_warn("cannot crown %s: no free manager slot or not an app uid\n", target_pkg);
++			} else {
++				int slot = ksu_manager_slot_of(np->uid);
++
++				// remember the verified APK and package so they can be re-checked later
++				if (slot >= 0) {
++					manager_remember_apk(slot, apk, target_pkg);
++					WRITE_ONCE(manager_granted[slot], scan_takeover);
++					return true;
++				}
++			}
+ 			break;
+ 		}
+ 	}
++	return false;
+ }
+ 
+ struct data_path {
+@@ -196,6 +532,15 @@ static void search_manager(const char *path, int depth, struct list_head *uid_da
+ 	char candidate_path[DATA_PATH_LEN];
+ 	candidate_path[0] = 0;
+ 
++	// Plain scans collect the best verified candidate by signature rank
++	// (see apk_sign.h) instead of crowning the first one the traversal
++	// happens to meet. Hand-over scans keep the immediate behaviour:
++	// they are constrained to one requested uid / the dynamic list.
++	char best_path[DATA_PATH_LEN];
++	best_path[0] = 0;
++	int best_rank = KSU_SIGN_RANK_NONE;
++	enum ksu_sign_src best_src = KSU_SIGN_NONE;
++
+ 	for (i = depth; i >= 0; i--) {
+ 		struct data_path *pos, *n;
+ 
+@@ -238,16 +583,68 @@ static void search_manager(const char *path, int depth, struct list_head *uid_da
+ 			if (!candidate_path[0])
+ 				goto skip_iterate;
+ 
+-			bool is_manager = is_manager_apk(candidate_path);
++			int rank = KSU_SIGN_RANK_NONE;
++			u64 nkey;
++			bool have_nkey = negcache_stat(candidate_path, scan_dyn_gen, &nkey);
++			enum ksu_sign_src src;
++
++			if (have_nkey && negcache_contains(nkey)) {
++				src = KSU_SIGN_NONE; // already rejected, APK unchanged
++			} else {
++				src = is_manager_apk_src_rank(candidate_path, &rank);
++				if (src == KSU_SIGN_NONE && have_nkey)
++					negcache_add(nkey);
++			}
++			bool is_manager = src != KSU_SIGN_NONE;
++			scan_src = src;
+ 			pr_info("Found manager base.apk at path: %s, is_manager: %d\n", candidate_path, is_manager);
+ 
+ 			// Only crown if verification passes
+ 			if (unlikely(!is_manager))
+ 				goto skip_iterate;
+ 
+-			// Verified manager found, halt outer loop
+-			stop = 1;
+-			crown_manager(candidate_path, uid_data);
++			if (scan_takeover) {
++				// Hand-over: crown the (single, constrained) match now
++				// and halt, exactly as before.
++				if (crown_manager(candidate_path, uid_data))
++					stop = 1;
++			} else if (rank < best_rank) {
++				// Record as the preferred candidate, but only when it
++				// could actually be crowned (package still installed
++				// with this uid and not excluded by a withdrawn
++				// hand-over); otherwise a later candidate must win.
++				struct uid_data *up;
++				bool crownable = false;
++#ifdef KSU_MANAGER_PACKAGE
++				list_for_each_entry (up, uid_data, list) {
++					if (!strncmp(up->package, KSU_MANAGER_PACKAGE, KSU_MAX_PACKAGE_NAME) &&
++					    up->uid != scan_exclude)
++						crownable = true;
++				}
++#else
++				char pkg[KSU_MAX_PACKAGE_NAME];
++				char dir_path[DATA_PATH_LEN];
++				char *last_slash;
++
++				strscpy(dir_path, candidate_path, sizeof(dir_path));
++				last_slash = strrchr(dir_path, '/');
++				if (last_slash)
++					*last_slash = '\0';
++				if (get_pkg_from_apk_dir_path(pkg, dir_path) == 0) {
++					list_for_each_entry (up, uid_data, list) {
++						if (!strncmp(up->package, pkg, KSU_MAX_PACKAGE_NAME) &&
++						    up->uid != scan_exclude)
++							crownable = true;
++					}
++				}
++#endif
++				if (crownable) {
++					strscpy(best_path, candidate_path, sizeof(best_path));
++					best_rank = rank;
++					best_src = src;
++					pr_info("manager candidate %s rank %d is now preferred\n", candidate_path, rank);
++				}
++			}
+ 
+ 		skip_iterate:
+ 			list_del(&pos->list);
+@@ -255,6 +652,14 @@ static void search_manager(const char *path, int depth, struct list_head *uid_da
+ 				kfree(pos);
+ 		}
+ 	}
++
++	// Crown the preferred candidate found by the plain scan. If the slot
++	// is still held by a stale manager this fails here and succeeds on
++	// the follow-up scan after manager_drop_stale(), as before.
++	if (!stop && best_path[0]) {
++		scan_src = best_src;
++		crown_manager(best_path, uid_data);
++	}
+ }
+ 
+ static bool is_uid_exist(uid_t uid, char *package, void *data)
+@@ -273,9 +678,152 @@ static bool is_uid_exist(uid_t uid, char *package, void *data)
+ 	return exist;
+ }
+ 
++// Ported from pershoot's throne_tracker.h (upstream has no such helper): true when
++// the path is being written/replaced or its dentry is locked, so a signature
++// re-check should be deferred to the next run instead of racing the writer.
++static bool is_lock_held(const char *path)
++{
++	struct path kpath;
++
++	if (kern_path(path, 0, &kpath))
++		return true;
++
++	if (!kpath.dentry) {
++		path_put(&kpath);
++		return true;
++	}
++
++	if (!spin_trylock(&kpath.dentry->d_lock)) {
++		pr_info("%s: lock held, bail out!\n", __func__);
++		path_put(&kpath);
++		return true;
++	}
++	spin_unlock(&kpath.dentry->d_lock);
++
++	if (inode_is_locked(kpath.dentry->d_inode)) {
++		path_put(&kpath);
++		return true;
++	}
++
++	path_put(&kpath);
++	return false;
++}
++
++#ifndef KSU_MANAGER_PACKAGE
++// Re-check the signature of every crowned manager. A slot whose APK no longer
++// matches the trusted list (replaced, tampered, or crowned without a verified
++// APK) is revoked immediately. A slot whose verified APK is simply gone (app
++// update/reinstall) is NOT revoked here: it is marked stale and kept while the
++// caller rescans, see manager_drop_stale(). Returns true when the caller has to
++// rescan (a slot was revoked or went stale).
++static noinline_for_stack bool revalidate_managers(void)
++{
++	bool revoked = false;
++	int i;
++
++	for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++		uid_t appid = ksu_manager_appid_at(i);
++
++		if (appid == KSU_INVALID_APPID)
++			continue;
++#ifdef CONFIG_KSU_DEBUG
++		// debug builds can set the manager by hand, there is no APK to check
++		if (!manager_apk[i][0])
++			continue;
++#endif
++		if (manager_apk[i][0]) {
++			struct path apk_path;
++			struct kstat st;
++			int ret = kern_path(manager_apk[i], 0, &apk_path);
++
++			// The verified APK is gone (app update moves it to a new directory).
++			// is_lock_held() would report that as "busy" and the slot would never be
++			// checked again, so it has to be re-verified by a rescan. Do NOT revoke
++			// first: the driver fd is only handed to a manager process when it
++			// starts, so a manager opened while the slot is empty (the rescan walks
++			// all of /data/app) would never see the driver. Keep the slot crowned
++			// (uid and package are still checked against packages.list below) and
++			// revoke it afterwards only if the new APK could not be verified.
++			if (ret == -ENOENT) {
++				pr_debug("manager uid %u: verified APK is gone, re-verifying\n", appid);
++				manager_stale[i] = true;
++				revoked = true;
++				continue;
++			}
++			if (!ret) {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
++				ret = vfs_getattr(&apk_path, &st, STATX_BASIC_STATS, AT_STATX_SYNC_AS_STAT);
++#else
++				ret = vfs_getattr(&apk_path, &st);
++#endif
++				path_put(&apk_path);
++
++				// If inode, mtime, and size are all identical, the APK file has not
++				// changed at all: skip reading and parsing the APK signatures again.
++				if (ret == 0 && manager_ino[i] &&
++				    manager_dyn_gen[i] == scan_dyn_gen &&
++				    st.ino == manager_ino[i] &&
++				    st.size == manager_size[i] &&
++				    st.mtime.tv_sec == manager_mtime[i].tv_sec &&
++				    st.mtime.tv_nsec == manager_mtime[i].tv_nsec) {
++					continue;
++				}
++			} else {
++				// any other lookup error: cannot confirm the APK, treat it like a
++				// gone APK (re-verify by rescan) instead of dropping the manager
++				manager_stale[i] = true;
++				revoked = true;
++				continue;
++			}
++
++			// APK is being written / replaced right now: check again on the next run
++			if (is_lock_held(manager_apk[i]))
++				continue;
++			if (is_manager_apk(manager_apk[i])) {
++				manager_dyn_gen[i] = scan_dyn_gen;
++				if (ret == 0) {
++					manager_ino[i] = st.ino;
++					manager_mtime[i] = st.mtime;
++					manager_size[i] = st.size;
++				}
++				continue;
++			}
++		}
++
++		pr_warn("manager uid %u failed signature re-check, revoked!\n", appid);
++		revoke_manager_slot(i);
++		revoked = true;
++	}
++	return revoked;
++}
++
++// After a rescan: revoke every slot whose APK went missing and was not verified
++// again (the new APK is not a trusted manager, or the app is really gone).
++// Returns true when a slot was freed.
++static noinline_for_stack bool manager_drop_stale(void)
++{
++	bool dropped = false;
++	int i;
++
++	for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++		if (!manager_stale[i])
++			continue;
++		if (ksu_manager_appid_at(i) != KSU_INVALID_APPID) {
++			pr_warn("manager uid %u: no trusted APK found after rescan, revoked!\n",
++				ksu_manager_appid_at(i));
++			dropped = true;
++		}
++		revoke_manager_slot(i);
++	}
++	return dropped;
++}
++#endif
++
++
+ void track_throne(bool prune_only)
+ {
+ 	mutex_lock(&throne_tracker_mutex);
++	scan_dyn_gen = ksu_dyn_sign_generation();
+ 	const struct cred *old_cred = override_creds(ksu_cred);
+ 	struct file *fp = filp_open(SYSTEM_PACKAGES_LIST_PATH, O_RDONLY, 0);
+ 	if (IS_ERR(fp)) {
+@@ -341,6 +889,7 @@ void track_throne(bool prune_only)
+ 	if (prune_only)
+ 		goto prune;
+ 
++#ifdef KSU_MANAGER_PACKAGE
+ 	// first, check if manager_uid exist!
+ 	uid_t manager_package_uid = KSU_INVALID_APPID;
+ 	bool need_rescan = false;
+@@ -411,6 +960,100 @@ void track_throne(bool prune_only)
+ 		pr_info("Search manager finished\n");
+ 	}
+ 
++#else
++	// Multi-manager: several verified managers can be crowned at once.
++	// first, drop crowned managers whose package no longer exists
++	// revoke managers that no longer pass the signature check; a freed slot forces a rescan
++	bool need_rescan = revalidate_managers();
++	bool takeover = atomic_xchg(&manager_takeover_pending, 0);
++	bool withdraw = atomic_xchg(&manager_withdraw_pending, 0);
++	size_t pkg_count = 0;
++	int i;
++
++	// The user withdrew a hand-over: drop the manager that got its slot that way and
++	// keep that app out of this scan so the plain scan can pick the next one
++	if (withdraw) {
++		for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++			if (manager_granted[i] && ksu_manager_appid_at(i) != KSU_INVALID_APPID) {
++				scan_exclude = ksu_manager_appid_at(i);
++				pr_info("manager hand-over withdrawn for uid %u\n", scan_exclude);
++				revoke_manager_slot(i);
++				need_rescan = true;
++			}
++		}
++	}
++
++	list_for_each_entry (np, &uid_list, list)
++		pkg_count++;
++
++	for (i = 0; i < KSU_MAX_MANAGERS; i++) {
++		uid_t appid = ksu_manager_appid_at(i);
++		bool found = false;
++
++		if (appid == KSU_INVALID_APPID)
++			continue;
++		list_for_each_entry (np, &uid_list, list) {
++			// uid AND package must still match what was verified
++			if (np->uid == appid &&
++			    (!manager_pkg[i][0] ||
++			     strncmp(np->package, manager_pkg[i], KSU_MAX_PACKAGE_NAME) == 0)) {
++				found = true;
++				break;
++			}
++		}
++		if (!found) {
++			pr_debug("manager uid %u is uninstalled or replaced, invalidate it!\n", appid);
++			revoke_manager_slot(i);
++			// a free slot appeared: another installed app may be a manager
++			need_rescan = true;
++		}
++	}
++
++	if (!ksu_is_manager_appid_valid()) {
++		// nothing crowned: look for a manager
++		need_rescan = true;
++	} else if (ksu_manager_appid_count() < KSU_MAX_MANAGERS &&
++		   pkg_count > last_pkg_count) {
++		// package set changed and there is a free slot: a new app may be a manager
++		need_rescan = true;
++	} else if (!need_rescan) {
++		pr_info("managers unchanged, skip search!\n");
++	}
++	last_pkg_count = pkg_count;
++
++	if (takeover) {
++		// Hand-over pass: only the requested APK may take the slot, and only after
++		// its signature verified. The current manager is untouched otherwise.
++		uid_t before = ksu_get_manager_appid();
++
++		scan_takeover = true;
++		scan_preferred = (uid_t)atomic_read(&manager_takeover_pref);
++		pr_info("Searching hand-over manager (preferred uid %d)...\n", (int)scan_preferred);
++		search_manager("/data/app", 2, &uid_list);
++		scan_takeover = false;
++		scan_preferred = KSU_INVALID_APPID;
++		// a hand-over replaced the manager (stale state went with the old slot):
++		// the plain scan below has nothing to add. If nothing was found, the
++		// current manager and any pending stale re-check stay as they were.
++		if (ksu_is_manager_appid_valid() && ksu_get_manager_appid() != before)
++			need_rescan = false;
++	}
++
++	if (need_rescan) {
++		pr_info("Searching managers...\n");
++		search_manager("/data/app", 2, &uid_list);
++		// A manager that was updated keeps its slot during the scan above (and is
++		// refreshed in place when its new APK verifies). Whatever is still stale
++		// is really gone: free it and give another installed manager a chance.
++		if (manager_drop_stale())
++			search_manager("/data/app", 2, &uid_list);
++		if (!ksu_is_manager_appid_valid())
++			pr_info("no trusted manager APK found (build with KSU_MANAGER_TRACE=1 to list the candidates)\n");
++		pr_info("Search manager finished\n");
++	}
++	scan_exclude = KSU_INVALID_APPID;
++#endif
++
+ prune:
+ 	// then prune the allowlist
+ 	ksu_prune_allowlist(is_uid_exist, &uid_list);
+diff --git a/kernel/manager/throne_tracker.h b/kernel/manager/throne_tracker.h
+index 3ca346c..41ec04e 100644
+--- a/kernel/manager/throne_tracker.h
++++ b/kernel/manager/throne_tracker.h
+@@ -15,11 +15,35 @@ static inline void track_throne(bool prune_only)
+ {
+     (void)prune_only;
+ }
++
++static inline bool ksu_manager_request(uid_t uid)
++{
++    (void)uid;
++    return false;
++}
+ #else
+ void ksu_throne_tracker_init();
+ 
+ void ksu_throne_tracker_exit();
+ 
++/*
++ * Something outside the signature scan asks for uid to be the manager.
++ * Returns true only if uid already is a crowned manager (its APK signature was
++ * verified by the scan). Any other uid is refused; the slots are never touched
++ * from here, only the scan (under its mutex) crowns or revokes.
++ */
++bool ksu_manager_request(uid_t uid);
++
++/*
++ * Dynamic manager support (hard cap of one manager stays): the trusted signature
++ * list changed / hand the slot over to a verified APK / withdraw that hand-over.
++ * All of them only queue work for the scan; none touches a slot directly.
++ */
++void ksu_manager_dyn_changed(void);
++void ksu_manager_takeover(uid_t appid);
++void ksu_manager_takeover_withdraw(void);
++uid_t ksu_manager_granted_appid(void);
++
+ void track_throne(bool prune_only);
+ #endif
+ 
+diff --git a/kernel/policy/allowlist.c b/kernel/policy/allowlist.c
+index 7ffafbb..a87f1af 100644
+--- a/kernel/policy/allowlist.c
++++ b/kernel/policy/allowlist.c
+@@ -352,7 +352,7 @@ bool __ksu_is_allow_uid_for_current(uid_t uid)
+ 
+ bool ksu_uid_should_umount(uid_t uid)
+ {
+-    if (likely(ksu_is_manager_appid_valid()) && unlikely(ksu_get_manager_appid() == uid % PER_USER_RANGE)) {
++    if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(uid))) {
+         // we should not umount on manager!
+         return false;
+     }
+diff --git a/kernel/hook/syscall_hook_manager.c b/kernel/hook/syscall_hook_manager.c
+index 4c7bb1a..5e7f193 100644
+--- a/kernel/hook/syscall_hook_manager.c
++++ b/kernel/hook/syscall_hook_manager.c
+@@ -235,1 +235,9 @@
+ #endif
++bool ksu_syscall_hook_manager_ready(void)
++{
++#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
++    return READ_ONCE(sys_enter_registered);
++#else
++    return false;
++#endif
++}
+diff --git a/kernel/hook/syscall_hook_manager.h b/kernel/hook/syscall_hook_manager.h
+index 76d01af..07e350c 100644
+--- a/kernel/hook/syscall_hook_manager.h
++++ b/kernel/hook/syscall_hook_manager.h
+@@ -5,3 +5,4 @@
+ void ksu_syscall_hook_manager_init(void);
+ void ksu_syscall_hook_manager_exit(void);
++bool ksu_syscall_hook_manager_ready(void);
+ #endif
+diff --git a/uapi/supercall.h b/uapi/supercall.h
+index 1b3421f..cd8177a 100644
+--- a/uapi/supercall.h
++++ b/uapi/supercall.h
+@@ -43,3 +43,7 @@ static const __u32 KSU_GET_INFO_FLAG_BUNDLED = (1U << 4);
+ /* The preinit runner will run module preinit actions on boot */
+ static const __u32 KSU_GET_INFO_FLAG_PREINIT = (1U << 5);
++/* Hook backend information, consumed by newer downstream managers too. */
++static const __u32 KSU_GET_INFO_FLAG_HOOK_TRACEPOINT = (1U << 6);
++static const __u32 KSU_GET_INFO_FLAG_HOOK_SUSFS_INLINE = (1U << 7);
++static const __u32 KSU_GET_INFO_FLAG_HOOK_READY = (1U << 8);
+ struct ksu_get_info_cmd {
+diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
+index 9f0bb00..c57e156 100644
+--- a/kernel/supercall/dispatch.c
++++ b/kernel/supercall/dispatch.c
+@@ -20,1 +20,3 @@
+ #include "manager/manager_identity.h"
++#include "manager/apk_sign.h"
++#include "manager/throne_tracker.h"
+@@ -23,1 +25,2 @@
+ #include "hook/tp_marker.h"
++#include "hook/syscall_hook_manager.h"
+@@ -63,5 +66,10 @@ static int do_get_info(void __user *arg)
+     if (ksu_preinit_enabled_param() && !ksu_late_loaded) {
+         cmd.flags |= KSU_GET_INFO_FLAG_PREINIT;
+     }
++#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
++    cmd.flags |= KSU_GET_INFO_FLAG_HOOK_TRACEPOINT;
++    if (ksu_syscall_hook_manager_ready())
++        cmd.flags |= KSU_GET_INFO_FLAG_HOOK_READY;
++#endif
+     cmd.features = KSU_FEATURE_MAX;
+     cmd.uapi_version = KERNEL_SU_UAPI_VERSION;
+@@ -98,4 +107,9 @@ static int do_get_info_legacy(void __user *arg)
+     if (ksu_late_loaded) {
+         cmd.flags |= KSU_GET_INFO_FLAG_LATE_LOAD;
+     }
++#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
++    cmd.flags |= KSU_GET_INFO_FLAG_HOOK_TRACEPOINT;
++    if (ksu_syscall_hook_manager_ready())
++        cmd.flags |= KSU_GET_INFO_FLAG_HOOK_READY;
++#endif
+     cmd.features = KSU_FEATURE_MAX;
+@@ -355,8 +357,11 @@ static int do_uid_should_umount(void __user *arg)
+ static int do_get_manager_appid(void __user *arg)
+ {
+     struct ksu_get_manager_appid_cmd cmd;
++    uid_t uid = current_uid().val;
+ 
+-    cmd.appid = ksu_get_manager_appid();
++    // With several managers a crowned caller gets its own app id back, so every
++    // manager still recognizes itself; anyone else gets the first manager's id
++    cmd.appid = is_uid_manager(uid) ? uid % KSU_PER_USER_RANGE : ksu_get_manager_appid();
+ 
+     if (copy_to_user(arg, &cmd, sizeof(cmd))) {
+         pr_err("get_manager_appid: copy_to_user failed\n");
+@@ -737,15 +742,20 @@ static int add_try_umount(void __user *arg)
+     return 0;
+ }
+ 
+-static int do_get_hook_mode(void __user *arg)
++static const char *ksu_hook_mode_name(void)
+ {
+-    struct ksu_get_hook_mode_cmd cmd = {0};
+-
+ #ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
+-    strscpy(cmd.mode, "Tracepoint", sizeof(cmd.mode));
++    return "Tracepoint";
+ #else
+-    strscpy(cmd.mode, "Kprobes", sizeof(cmd.mode));
++    return "Kprobes";
+ #endif
++}
++
++static int do_get_hook_mode(void __user *arg)
++{
++    struct ksu_get_hook_mode_cmd cmd = {0};
++
++    strscpy(cmd.mode, ksu_hook_mode_name(), sizeof(cmd.mode));
+ 
+     if (copy_to_user(arg, &cmd, sizeof(cmd))) {
+         pr_err("get_hook_mode: copy_to_user failed\n");
+@@ -905,7 +915,407 @@ out:
+ }
+ 
+ // IOCTL handlers mapping table
+-// clang-format off
++/*
++ * Downstream ioctl translators.
++ *
++ * The community forks (SukiSU-Nova, ReSukiSU/BakaSU, FinaSU, ...) share the
++ * base 'K' protocol (1..25, identical everywhere, including try-umount #18 whose
++ * struct layout matches) and added their own commands on top. Their managers
++ * issue those unconditionally and show an empty/odd UI (blank version, unknown
++ * hook type, no manager list, dynamic manager page broken) when the kernel
++ * answers -ENOTTY. The handlers below answer them from what this driver really
++ * knows, with the downstream wire layout, so those managers keep working.
++ *
++ * Nothing here changes the base protocol: official KernelSU managers never
++ * issue these numbers and keep using GET_INFO / uapi_version 7 as before.
++ *
++ * Dynamic managers (ReSukiSU 103, FinaSU 22/23/24/37) keep the hard cap of one
++ * manager: a registered signature only extends the trusted list, and "make
++ * this app a manager" is a hand-over of the single slot, performed by the scan
++ * after the APK's signature verified (see ksu_manager_takeover()). The list is
++ * not persistent: the manager / ksud registers it again after a reboot.
++ *
++ * Every command whose number is shared by several forks has a layout that is
++ * a prefix of the others (or a plain C string), and the answer never writes
++ * more bytes than the smallest of them.
++ */
++#define KSU_COMPAT_IOCTL_GET_FULL_VERSION _IOC(_IOC_READ, 'K', 100, 0)
++#define KSU_COMPAT_IOCTL_HOOK_TYPE _IOC(_IOC_READ, 'K', 101, 0)
++#define KSU_COMPAT_IOCTL_SET_SPOOF_VERSION _IOC(_IOC_WRITE, 'K', 102, 0)
++#define KSU_COMPAT_IOCTL_DYNAMIC_MANAGER _IOC(_IOC_READ | _IOC_WRITE, 'K', 103, 0)
++#define KSU_COMPAT_IOCTL_GET_MANAGERS _IOC(_IOC_READ | _IOC_WRITE, 'K', 105, 0)
++#define KSU_COMPAT_IOCTL_GET_KERNEL_PATCH_IMPL _IOC(_IOC_READ, 'K', 106, 0)
++
++#define KSU_COMPAT_FULL_VERSION_LEN 255
++#define KSU_COMPAT_FULL_VERSION_SHORT 63 /* FinaSU's buffer is char[64] */
++#define KSU_COMPAT_DYNAMIC_MANAGER_OP_SET 0
++#define KSU_COMPAT_DYNAMIC_MANAGER_OP_GET 1
++#define KSU_COMPAT_DYNAMIC_MANAGER_OP_WIPE 2
++#define KSU_COMPAT_DYNAMIC_MANAGER_OP_SET_SYNC 3
++#define KSU_COMPAT_KERNEL_PATCH_NOT_FOUND 0
++
++struct ksu_compat_hook_type_cmd {
++    char hook_type[32];
++};
++
++struct ksu_compat_spoof_version_cmd {
++    __u8 release[65];
++    __u8 version[65];
++};
++
++// ReSukiSU 103: one dynamic signature
++struct ksu_compat_dynamic_manager_cmd {
++    __u8 operation;
++    unsigned int size;
++    __u8 hash[64];
++};
++
++struct ksu_compat_manager_entry {
++    __u32 uid;
++    __u8 signature_index;
++} __attribute__((packed));
++
++struct ksu_compat_get_managers_cmd {
++    __u16 count; /* in: capacity of managers[], out: entries written */
++    __u16 total_count; /* out: crowned managers */
++    struct ksu_compat_manager_entry managers[];
++} __attribute__((packed));
++
++struct ksu_compat_kernel_patch_cmd {
++    __u8 type;
++};
++
++// FinaSU
++#define KSU_COMPAT_FINA_MAX_SIGNS 64
++#define KSU_COMPAT_FINA_MAX_APPS 64
++#define KSU_COMPAT_FINA_FLAG_PRESET (1U << 0)
++#define KSU_COMPAT_FINA_FLAG_TRUSTED (1U << 1)
++#define KSU_COMPAT_FINA_FLAG_GRANTED (1U << 2)
++
++struct ksu_compat_fina_sign {
++    __u32 size;
++    __u32 version_code;
++    char hash[65];
++};
++
++struct ksu_compat_fina_set_managers_cmd {
++    __u32 count;
++    __aligned_u64 signs;
++};
++
++struct ksu_compat_fina_app {
++    __u32 appid;
++    __u32 flags;
++};
++
++struct ksu_compat_fina_get_managers_cmd {
++    __u32 count; /* in: capacity, out: written */
++    __u32 total_count;
++    __aligned_u64 apps;
++};
++
++struct ksu_compat_fina_grants_cmd {
++    __u32 count;
++    __u32 reserved; /* must be 0 */
++    __aligned_u64 appids;
++};
++
++struct ksu_compat_fina_compat_info {
++    __u32 apk_version;
++    __u32 version;
++    __u32 uapi_version;
++    char version_full[64];
++};
++
++struct ksu_compat_fina_compat_cmd {
++    __u32 appid;
++    __u32 write;
++    __aligned_u64 revision;
++    char package[KSU_MAX_PACKAGE_NAME];
++    char hash[65];
++    struct ksu_compat_fina_compat_info compat;
++};
++
++struct ksu_compat_fina_full_version_cmd {
++    char version_full[64];
++};
++
++// Nr reuse with the base protocol (22 LOOKUP_SYMBOLS _IOW size 24,
++// 23 CHECK_FASTBOOTD _IOC_READ size 0, 24 GET_UID_POLICY_SNAPSHOT _IOWR) is
++// safe only because the dispatch table matches the full cmd value and
++// these encodings (size/dir) differ from every base command.
++#define KSU_COMPAT_IOCTL_FINA_SET_MANAGERS _IOC(_IOC_WRITE, 'K', 22, 0)
++#define KSU_COMPAT_IOCTL_FINA_GET_MANAGERS _IOWR('K', 23, struct ksu_compat_fina_get_managers_cmd)
++#define KSU_COMPAT_IOCTL_FINA_SET_GRANTS _IOC(_IOC_WRITE, 'K', 24, 0)
++#define KSU_COMPAT_IOCTL_FINA_COMPAT _IOWR('K', 37, struct ksu_compat_fina_compat_cmd)
++#define KSU_COMPAT_IOCTL_FINA_FULL_VERSION _IOR('K', 29, struct ksu_compat_fina_full_version_cmd)
++
++// "<tag>-<version>", at most KSU_COMPAT_FULL_VERSION_SHORT characters
++static void compat_full_version(char *out, size_t len)
++{
++    snprintf(out, len, "%s-%u", KERNEL_SU_VERSION_TAG,
++             ksuver_override ? ksuver_override : (unsigned int)KERNEL_SU_VERSION);
++}
++
++// Nova / ReSukiSU declare char[255], FinaSU's old call char[64] behind the very
++// same command number: write the C string only (it fits both) and never the
++// whole 255 bytes into a smaller user buffer.
++static int do_compat_get_full_version(void __user *arg)
++{
++    char buf[KSU_COMPAT_FULL_VERSION_SHORT + 1];
++
++    compat_full_version(buf, sizeof(buf));
++
++    return copy_to_user(arg, buf, strlen(buf) + 1) ? -EFAULT : 0;
++}
++
++static int do_compat_fina_full_version(void __user *arg)
++{
++    struct ksu_compat_fina_full_version_cmd cmd = {0};
++
++    compat_full_version(cmd.version_full, sizeof(cmd.version_full));
++
++    return copy_to_user(arg, &cmd, sizeof(cmd)) ? -EFAULT : 0;
++}
++
++static int do_compat_hook_type(void __user *arg)
++{
++    struct ksu_compat_hook_type_cmd cmd = {0};
++
++    strscpy(cmd.hook_type, ksu_hook_mode_name(), sizeof(cmd.hook_type));
++
++    return copy_to_user(arg, &cmd, sizeof(cmd)) ? -EFAULT : 0;
++}
++
++// Nova SET_SPOOF_VERSION: uname release / version. An empty field keeps the
++// current value, "default" restores the stock one (same as the toolkit command).
++static int do_compat_set_spoof_version(void __user *arg)
++{
++    struct ksu_compat_spoof_version_cmd cmd;
++    char release[65], version[65];
++
++    if (copy_from_user(&cmd, arg, sizeof(cmd)))
++        return -EFAULT;
++
++    cmd.release[sizeof(cmd.release) - 1] = '\0';
++    cmd.version[sizeof(cmd.version) - 1] = '\0';
++    strscpy(release, (const char *)cmd.release, sizeof(release));
++    strscpy(version, (const char *)cmd.version, sizeof(version));
++
++    return ksu_toolkit_set_uname(release[0] ? release : NULL, version[0] ? version : NULL);
++}
++
++#if defined(CONFIG_KSU_DISABLE_MANAGER) || defined(KSU_MANAGER_PACKAGE)
++// no runtime manager changes when the manager is disabled or pinned to a package
++#define KSU_COMPAT_NO_DYNAMIC 1
++#endif
++
++// ReSukiSU 103: one dynamic signature that is trusted as a manager. SET (and
++// SET_SYNCHRONOUS) registers it and asks the scan to hand the manager slot
++// over to an APK with that signature; WIPE forgets it, which revokes a manager
++// that was only trusted through it.
++static int do_compat_dynamic_manager(void __user *arg)
++{
++#ifdef KSU_COMPAT_NO_DYNAMIC
++    return -EOPNOTSUPP;
++#else
++    struct ksu_compat_dynamic_manager_cmd cmd;
++    struct ksu_dyn_sign sign;
++    int ret;
++
++    if (copy_from_user(&cmd, arg, sizeof(cmd)))
++        return -EFAULT;
++
++    switch (cmd.operation) {
++    case KSU_COMPAT_DYNAMIC_MANAGER_OP_SET:
++    case KSU_COMPAT_DYNAMIC_MANAGER_OP_SET_SYNC:
++        memset(&sign, 0, sizeof(sign));
++        sign.size = cmd.size;
++        memcpy(sign.hash, cmd.hash, sizeof(cmd.hash)); /* char[64], NUL by memset */
++        ret = ksu_dyn_sign_set(&sign, 1);
++        if (ret)
++            return ret;
++        ksu_manager_takeover(KSU_INVALID_APPID);
++        return 0;
++    case KSU_COMPAT_DYNAMIC_MANAGER_OP_GET:
++        if (!ksu_dyn_sign_get(&sign, 1))
++            return -ENODATA;
++        cmd.size = sign.size;
++        memcpy(cmd.hash, sign.hash, sizeof(cmd.hash));
++        return copy_to_user(arg, &cmd, sizeof(cmd)) ? -EFAULT : 0;
++    case KSU_COMPAT_DYNAMIC_MANAGER_OP_WIPE:
++        ret = ksu_dyn_sign_set(NULL, 0);
++        if (ret)
++            return ret;
++        ksu_manager_dyn_changed();
++        return 0;
++    default:
++        return -EINVAL;
++    }
++#endif
++}
++
++// FinaSU 22: replace the registered signatures. They only extend the trusted
++// list; making an app the manager is a separate request (24).
++static int do_compat_fina_set_managers(void __user *arg)
++{
++#ifdef KSU_COMPAT_NO_DYNAMIC
++    return -EOPNOTSUPP;
++#else
++    struct ksu_compat_fina_set_managers_cmd cmd;
++    struct ksu_compat_fina_sign *in = NULL;
++    struct ksu_dyn_sign *out = NULL;
++    unsigned int i;
++    int ret;
++
++    if (copy_from_user(&cmd, arg, sizeof(cmd)))
++        return -EFAULT;
++    if (cmd.count > KSU_COMPAT_FINA_MAX_SIGNS)
++        return -EINVAL;
++    if (cmd.count > KSU_DYN_SIGN_MAX)
++        return -E2BIG;
++
++    if (cmd.count) {
++        in = kcalloc(cmd.count, sizeof(*in), GFP_KERNEL);
++        out = kcalloc(cmd.count, sizeof(*out), GFP_KERNEL);
++        if (!in || !out) {
++            ret = -ENOMEM;
++            goto out;
++        }
++        if (copy_from_user(in, (void __user *)(unsigned long)cmd.signs, sizeof(*in) * cmd.count)) {
++            ret = -EFAULT;
++            goto out;
++        }
++        for (i = 0; i < cmd.count; i++) {
++            in[i].hash[sizeof(in[i].hash) - 1] = '\0';
++            out[i].size = in[i].size;
++            memcpy(out[i].hash, in[i].hash, sizeof(out[i].hash));
++        }
++    }
++
++    ret = ksu_dyn_sign_set(out, cmd.count);
++    if (!ret)
++        ksu_manager_dyn_changed();
++out:
++    kfree(in);
++    kfree(out);
++    return ret;
++#endif
++}
++
++// FinaSU 23: apps holding a hand-over. Only the manager that was handed the
++// slot is reported; the build-time default manager is not a "dynamic" one.
++static int do_compat_fina_get_managers(void __user *arg)
++{
++    struct ksu_compat_fina_get_managers_cmd cmd;
++    struct ksu_compat_fina_app app = {0};
++    uid_t appid = KSU_INVALID_APPID;
++    __u32 capacity;
++
++    if (copy_from_user(&cmd, arg, sizeof(cmd)))
++        return -EFAULT;
++
++#ifndef KSU_COMPAT_NO_DYNAMIC
++    appid = ksu_manager_granted_appid();
++#endif
++    capacity = cmd.count;
++    cmd.count = 0;
++    cmd.total_count = appid != KSU_INVALID_APPID ? 1 : 0;
++
++    if (cmd.total_count && capacity >= 1 && cmd.apps) {
++        app.appid = appid;
++        app.flags = KSU_COMPAT_FINA_FLAG_TRUSTED | KSU_COMPAT_FINA_FLAG_GRANTED;
++        if (copy_to_user((void __user *)(unsigned long)cmd.apps, &app, sizeof(app)))
++            return -EFAULT;
++        cmd.count = 1;
++    }
++
++    return copy_to_user(arg, &cmd, sizeof(cmd)) ? -EFAULT : 0;
++}
++
++// FinaSU 24: replace the granted app ids. The hard cap of one manager means
++// only the first id can hold the slot; an empty list withdraws the hand-over.
++static int do_compat_fina_set_grants(void __user *arg)
++{
++#ifdef KSU_COMPAT_NO_DYNAMIC
++    return -EOPNOTSUPP;
++#else
++    struct ksu_compat_fina_grants_cmd cmd;
++    __u32 first = KSU_INVALID_APPID;
++
++    if (copy_from_user(&cmd, arg, sizeof(cmd)))
++        return -EFAULT;
++    if (cmd.reserved || cmd.count > KSU_COMPAT_FINA_MAX_APPS)
++        return -EINVAL;
++
++    if (cmd.count) {
++        if (copy_from_user(&first, (void __user *)(unsigned long)cmd.appids, sizeof(first)))
++            return -EFAULT;
++        if (first < KSU_FIRST_APP_APPID || first > KSU_LAST_APP_APPID)
++            return -EINVAL;
++        if (cmd.count > 1)
++            pr_info("dynamic manager: %u grants requested, only one manager is allowed, using uid %u\n",
++                    cmd.count, first);
++        ksu_manager_takeover(first);
++    } else {
++        ksu_manager_takeover_withdraw();
++    }
++    return 0;
++#endif
++}
++
++// FinaSU 37: per-manager version compatibility record. Reading answers with the
++// real driver values; overriding them is not supported.
++static int do_compat_fina_compat(void __user *arg)
++{
++    struct ksu_compat_fina_compat_cmd cmd;
++
++    if (copy_from_user(&cmd, arg, sizeof(cmd)))
++        return -EFAULT;
++    if (cmd.write)
++        return -EOPNOTSUPP;
++
++    cmd.compat.apk_version = 0;
++    cmd.compat.version = ksuver_override ? ksuver_override : (unsigned int)KERNEL_SU_VERSION;
++    cmd.compat.uapi_version = KERNEL_SU_UAPI_VERSION;
++    memset(cmd.compat.version_full, 0, sizeof(cmd.compat.version_full));
++    compat_full_version(cmd.compat.version_full, sizeof(cmd.compat.version_full));
++
++    return copy_to_user(arg, &cmd, sizeof(cmd)) ? -EFAULT : 0;
++}
++
++static int do_compat_get_managers(void __user *arg)
++{
++    struct ksu_compat_get_managers_cmd hdr;
++    struct ksu_compat_manager_entry entry = {0};
++    uid_t appid = ksu_get_manager_appid();
++    __u16 total = ksu_is_manager_appid_valid() ? 1 : 0;
++    __u16 written = 0;
++
++    if (copy_from_user(&hdr, arg, sizeof(hdr)))
++        return -EFAULT;
++
++    if (total && hdr.count >= 1) {
++        entry.uid = appid; // owner (user 0) app uid == app id
++        entry.signature_index = 0; // single crowned manager, no per-signature slots
++        if (copy_to_user((char __user *)arg + sizeof(hdr), &entry, sizeof(entry)))
++            return -EFAULT;
++        written = 1;
++    }
++
++    hdr.count = written;
++    hdr.total_count = total;
++    return copy_to_user(arg, &hdr, sizeof(hdr)) ? -EFAULT : 0;
++}
++
++// KernelPatch (KPM) is not part of this driver
++static int do_compat_get_kernel_patch_impl(void __user *arg)
++{
++    struct ksu_compat_kernel_patch_cmd cmd = { .type = KSU_COMPAT_KERNEL_PATCH_NOT_FOUND };
++
++    return copy_to_user(arg, &cmd, sizeof(cmd)) ? -EFAULT : 0;
++}
++
+ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
+     {
+         .cmd = KSU_IOCTL_GRANT_ROOT,
+@@ -1089,6 +1499,74 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
+         .handler = do_get_version_tag,
+         .perm_check = manager_or_root
+     },
++    {
++        .cmd = KSU_COMPAT_IOCTL_GET_FULL_VERSION,
++        .name = "COMPAT_GET_FULL_VERSION",
++        .handler = do_compat_get_full_version,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_HOOK_TYPE,
++        .name = "COMPAT_HOOK_TYPE",
++        .handler = do_compat_hook_type,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_SET_SPOOF_VERSION,
++        .name = "COMPAT_SET_SPOOF_VERSION",
++        .handler = do_compat_set_spoof_version,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_DYNAMIC_MANAGER,
++        .name = "COMPAT_DYNAMIC_MANAGER",
++        .handler = do_compat_dynamic_manager,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_GET_MANAGERS,
++        .name = "COMPAT_GET_MANAGERS",
++        .handler = do_compat_get_managers,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_FINA_SET_MANAGERS,
++        .name = "COMPAT_FINA_SET_DYNAMIC_MANAGERS",
++        .handler = do_compat_fina_set_managers,
++        // a crowned manager may register signatures just like via 103;
++        // it already holds root-equivalent privilege over this driver
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_FINA_GET_MANAGERS,
++        .name = "COMPAT_FINA_GET_DYNAMIC_MANAGERS",
++        .handler = do_compat_fina_get_managers,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_FINA_SET_GRANTS,
++        .name = "COMPAT_FINA_SET_DYNAMIC_MANAGER_GRANTS",
++        .handler = do_compat_fina_set_grants,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_FINA_COMPAT,
++        .name = "COMPAT_FINA_DYNAMIC_MANAGER_COMPAT",
++        .handler = do_compat_fina_compat,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_FINA_FULL_VERSION,
++        .name = "COMPAT_FINA_GET_FULL_VERSION",
++        .handler = do_compat_fina_full_version,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_GET_KERNEL_PATCH_IMPL,
++        .name = "COMPAT_GET_KERNEL_PATCH_IMPL",
++        .handler = do_compat_get_kernel_patch_impl,
++        .perm_check = manager_or_root
++    },
+     {
+         .cmd = 0,
+         .name = NULL,
+diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
+index f0dd427..68edbd7 100644
+--- a/kernel/supercall/supercall.c
++++ b/kernel/supercall/supercall.c
+@@ -18,6 +18,7 @@
+ #include "util.h"
+ #include "klog.h" // IWYU pragma: keep
+ #include "manager/manager_identity.h"
++#include "manager/throne_tracker.h"
+ 
+ #include "sulog/event.h"
+ 
+@@ -119,6 +120,48 @@ static void ksu_install_fd_tw_func(struct callback_head *cb)
+     kfree(tw);
+ }
+ 
++static char toolkit_orig_release[65] = {0};
++static char toolkit_orig_version[65] = {0};
++
++/*
++ * Set the uname release/version the way the CHANGE_SPOOF_UNAME reboot command does,
++ * for the downstream SET_SPOOF_VERSION ioctl. NULL keeps a field as it is; "default"
++ * restores the stock value.
++ */
++int ksu_toolkit_set_uname(const char *release, const char *version)
++{
++    struct new_utsname *u = utsname();
++    char release_buf[65];
++    char version_buf[65];
++
++    if (toolkit_orig_release[0] == '\0') {
++        // save the current values as the original before modifying
++        down_read(&uts_sem);
++        strscpy(toolkit_orig_release, u->release, sizeof(toolkit_orig_release));
++        strscpy(toolkit_orig_version, u->version, sizeof(toolkit_orig_version));
++        up_read(&uts_sem);
++    }
++
++    down_read(&uts_sem);
++    strscpy(release_buf, u->release, sizeof(release_buf));
++    strscpy(version_buf, u->version, sizeof(version_buf));
++    up_read(&uts_sem);
++
++    if (release)
++        strscpy(release_buf, strcmp(release, "default") ? release : toolkit_orig_release,
++                sizeof(release_buf));
++    if (version)
++        strscpy(version_buf, strcmp(version, "default") ? version : toolkit_orig_version,
++                sizeof(version_buf));
++
++    down_write(&uts_sem);
++    strscpy(u->release, release_buf, sizeof(u->release));
++    strscpy(u->version, version_buf, sizeof(version_buf));
++    up_write(&uts_sem);
++
++    return 0;
++}
++
+ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
+ {
+     struct pt_regs *real_regs = PT_REAL_REGS(regs);
+@@ -150,10 +193,10 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
+         if (current_uid().val != 0)
+             return 0;
+ 
+-        pr_info("sys_reboot: ksu_set_manager_appid to: %d\n", cmd);
+-        ksu_set_manager_appid(cmd);
+-
+-        if (cmd == ksu_get_manager_appid()) {
++        /* a uid is never made manager blindly: only a crowned (signature
++         * verified) manager passes; anything else is refused and the
++         * current manager is left untouched */
++        if (ksu_manager_request(cmd)) {
+             if (copy_to_user((void __user *)arg4, &reply, sizeof(reply)))
+                 pr_info("sys_reboot: reply fail\n");
+         }
+diff --git a/kernel/supercall/supercall.h b/kernel/supercall/supercall.h
+index 4728b17..099a8a8 100644
+--- a/kernel/supercall/supercall.h
++++ b/kernel/supercall/supercall.h
+@@ -23,6 +23,8 @@ int ksu_install_fd(void);
+ // Install a KSU fd that authorizes operations required while starting su.
+ int ksu_install_su_fd(void);
+ bool ksu_is_su_session_fd(const struct file *filp);
++// uname release/version spoof shared by the toolkit command and SET_SPOOF_VERSION
++int ksu_toolkit_set_uname(const char *release, const char *version);
+ 
+ void ksu_supercalls_init(void);
+ void ksu_supercalls_exit(void);

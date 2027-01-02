@@ -140,6 +140,11 @@ on:
         options:
           - "reflex + vorpal"
           - "none"
+      lz4kdCompressor:
+        description: "Enable the built-in LZ4KD crypto compressor (ZRAM remains a ROM module; select via comp_algorithm)"
+        required: false
+        type: boolean
+        default: true
 
 jobs:
   build-kernels:
@@ -543,8 +548,11 @@ jobs:
             "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-scripts-do-not-ship-full-auto_localversion.patch" \
             "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/unicode_bypass_fix_6.1-.patch" \
             "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/gki_ptrace.patch" \
-            "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/boefflaWLB.patch" \
-            "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/zram-lz4kd.patch")
+            "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/boefflaWLB.patch")
+
+          if [ "${{ inputs.lz4kdCompressor }}" = "true" ]; then
+            apply_patch "https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/crypto-lz4kd.patch"
+          fi
             
           # Use scripts/config for safe config manipulation
           scripts/config --file "$CONFIG_FILE" \
@@ -571,12 +579,8 @@ jobs:
             -e CONFIG_SUSPEND_FREEZER \
             -e CONFIG_LRU_GEN \
             -e CONFIG_LRU_GEN_ENABLED \
-            -e CONFIG_ZSMALLOC \
-            -e CONFIG_ZRAM \
             -e CONFIG_CRYPTO_LZ4 \
-            -e CONFIG_CRYPTO_LZ4KD \
-            -e CONFIG_ZRAM_DEF_COMP_LZ4KD \
-            -d CONFIG_ZRAM_DEF_COMP_LZ4 \
+            -e CONFIG_ZRAM_DEF_COMP_LZ4 \
             -e CONFIG_CRYPTO_LZO \
             -d CONFIG_ZRAM_DEF_COMP_LZORLE \
             -d CONFIG_ZRAM_DEF_COMP_LZO \
@@ -590,6 +594,13 @@ jobs:
           
           # Remove duplicate lines safely
           sed -i '/ZRAM_DEF_COMP_LZO/d' "$CONFIG_FILE" || true
+
+          # Opsional: kompresor lz4kd. Hanya algoritma crypto-nya yang built-in; ZRAM dan
+          # ZSMALLOC tetap modul bawaan ROM (zram.ko menerima algoritma crypto apa pun
+          # lewat crypto_has_comp), jadi jalur boot ZRAM tidak berubah.
+          if [ "${{ inputs.lz4kdCompressor }}" = "true" ]; then
+            scripts/config --file "$CONFIG_FILE" -e CONFIG_CRYPTO_LZ4KD
+          fi
 
 
           #Petakan konfigurasi otomatis untuk shuedule
@@ -1458,6 +1469,7 @@ jobs:
 
           PATCH_BASE="https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches"
           KSUN_MULTI_PATCH="$PATCH_BASE/ksun-add-more-managers-support-cryomod.patch"
+          KSUN_UPSTREAM_MULTI_PATCH="$PATCH_BASE/ksun-upstream-multi-manager.patch"
           OFFICIAL_MULTI_PATCH="$PATCH_BASE/ksu-official-multi-manager.patch"
           EXTRA_PATCH_URL=""
           
@@ -1495,6 +1507,7 @@ jobs:
               SETUP_BRANCH=dev
               DEFAULT_REF=dev
               NEED_SUSFS_PATCH=0
+              EXTRA_PATCH_URL="$KSUN_UPSTREAM_MULTI_PATCH"
               ;;
             KSUN-SUSFS|KernelSU-Next-pershoot)
               REPO="pershoot/KernelSU-Next"
@@ -2793,7 +2806,7 @@ jobs:
           echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
           echo "  ℹ Active LTO Mode: $LTO_MODE"
           
-          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM CONFIG_ZRAM_DEF_COMP_LZ4KD CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4${{ inputs.lz4kdCompressor && ' CONFIG_CRYPTO_LZ4KD' || '' }} CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2837,7 +2850,7 @@ jobs:
           make ARCH=arm64 LLVM=1 $HOST O=out olddefconfig
 
           # Pastikan config penting tidak hilang setelah resolusi dependensi
-          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM CONFIG_ZRAM_DEF_COMP_LZ4KD CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4${{ inputs.lz4kdCompressor && ' CONFIG_CRYPTO_LZ4KD' || '' }} CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2868,13 +2881,13 @@ jobs:
 
           # Diagnosa ZRAM/LZ4: hanya dicetak kalau LZ4 tidak aktif
           case "$ENABLED" in
-            *" CONFIG_ZRAM_DEF_COMP_LZ4KD "*) ;;
+            *" CONFIG_ZRAM_DEF_COMP_LZ4 "*) ;;
             *)
-              echo "::group::Diagnosa ZRAM/LZ4KD"
+              echo "::group::Diagnosa ZRAM/LZ4"
               echo "== ZRAM/LZ4 di .config"
               grep -nE 'CONFIG_ZRAM([= ]|_DEF)|CONFIG_ZSMALLOC|CONFIG_CRYPTO_LZ4' out/.config || echo "(tidak ada entri ZRAM/LZ4 sama sekali)"
               echo "== Kconfig zram"
-              grep -n -B1 -A3 'ZRAM_DEF_COMP_LZ4KD' drivers/block/zram/Kconfig 2>/dev/null || echo "(ZRAM_DEF_COMP_LZ4KD tidak ada di Kconfig tree ini; patch zram-lz4kd belum terpasang?)"
+              grep -n -B1 -A3 'ZRAM_DEF_COMP_LZ4' drivers/block/zram/Kconfig 2>/dev/null || echo "(ZRAM_DEF_COMP_LZ4 tidak ada di Kconfig tree ini)"
               echo "::endgroup::"
               ;;
           esac

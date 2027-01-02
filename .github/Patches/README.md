@@ -9,10 +9,11 @@ Patch files in this directory are build inputs. Before changing or removing one,
 | `bbrv3/bbrv3-plb-gki-clo-5_15.patch` | WildKernels BBRv3/PLB backport, merged from the GKI and CLO ports | Main GKI/CLO, GKICA, and Gemink build workflows. |
 | `rtmutex/rtmutex-remove-waiter-use-waiter-task-cve-2026-43499.patch` | Upstream Linux stable fix; patch title identifies CVE-2026-43499 | Main GKI/CLO, GKICA, and Gemink build workflows. |
 | `ksun-add-more-managers-support-cryomod.patch` | KernelSU-Next multi-manager base, customized for Cryo (trusts KSUN, pershoot, KowSU, MamboSU, KernelSU, ReSukiSU, SukiSU-Nova, FinaSU; downstream ioctl compat incl. dynamic manager hand-over, signature-priority crowning with negative cache, hard cap of one manager) | KSU manager setup in all three build workflows. |
+| `ksun-upstream-multi-manager.patch` | Same multi-manager feature set ported to upstream KernelSU-Next/KernelSU-Next `dev` (c0e44c7): Kbuild LIST replaces SIZE/HASH, `track_throne()` entry point, local `is_lock_held()`, uname helper in supercall.c; pershoot patch above unchanged | `KSUN` (upstream) manager setup in all three build workflows. |
 | `ksu-official-multi-manager.patch` | KernelSU Official multi-manager support, maintained in this repository | KSU manager setup in all three build workflows. |
 | `kowsu-susfs/kowsu-susfs-9c3618d.patch` | KowSU master at `9c3618d` (noted in the workflow as 2026-11-29) | KowSU + SUSFS path in all three build workflows. |
 | `kowsu-susfs/kowsu-susfs-44758e1.patch` | KowSU revision `44758e1`; older compatibility patch | KowSU + SUSFS fallback path in all three build workflows. |
-| `zram-lz4kd.patch` | LZ4KD encoder/decoder and crypto wrapper ported from `topnotchfreaks/kernel_msm-5.15` branch `zepharo`; verified to apply to both the `google` and `codelinaro` bases | Gemink build workflow (ZRAM/ZSMALLOC built in, default compressor lz4kd). |
+| `crypto-lz4kd.patch` | LZ4KD encoder/decoder and crypto compressor (`CONFIG_CRYPTO_LZ4KD`) ported from `topnotchfreaks/kernel_msm-5.15` branch `zepharo`; verified to apply to both the `google` and `codelinaro` bases. Leaves zram untouched: the ROM's zram module selects it via `comp_algorithm`. | Gemink build workflow (input `lz4kdCompressor`). |
 | `ds28e16-halt-after-3-reset-failures.patch` | Local DS28E16 reset handling change | Not referenced by the current build workflows. Confirm its intended source and target before wiring it into a build. |
 
 ## Maintenance

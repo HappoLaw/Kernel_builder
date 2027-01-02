@@ -1,22 +1,24 @@
-From 9cdf3930f3218d35ca7362f520bb10fbde66aa1e Mon Sep 17 00:00:00 2001
+From bc7165062803b32474eec8ddf951081657df4b8b Mon Sep 17 00:00:00 2001
 From: Codename-riho <186273539+Codename-riho@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 06:48:28 +0700
-Subject: [PATCH] zram: add LZ4KD compression backend
+Date: Sat, 2 Jan 2027 09:09:13 +0700
+Subject: [PATCH] crypto: add LZ4KD compression algorithm
 
 Port the LZ4KD (LZ4 variant tuned for ZRAM) encoder/decoder and its
-crypto API wrapper from the zepharo 5.15 kernel and wire it into zram:
+crypto API wrapper from the zepharo 5.15 kernel:
 
 - lib/lz4kd: encoder and decoder
 - crypto/lz4kd.c: "lz4kd" crypto compressor (CONFIG_CRYPTO_LZ4KD)
-- zram: list "lz4kd" as a backend and add CONFIG_ZRAM_DEF_COMP_LZ4KD
+
+zram is deliberately left untouched. zcomp_available_algorithm() falls
+back to crypto_has_comp(), so the stock zram module shipped in the ROM
+can select the algorithm at runtime through
+/sys/block/zram0/comp_algorithm once CRYPTO_LZ4KD is built in.
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 ---
  crypto/Kconfig                   |   9 +
  crypto/Makefile                  |   1 +
  crypto/lz4kd.c                   |  95 +++++++
- drivers/block/zram/Kconfig       |   7 +-
- drivers/block/zram/zcomp.c       |   3 +
  include/linux/lz4kd.h            | 216 ++++++++++++++++
  lib/Kconfig                      |   6 +
  lib/Makefile                     |   2 +
@@ -25,7 +27,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  lib/lz4kd/lz4kd_encode.c         | 418 +++++++++++++++++++++++++++++++
  lib/lz4kd/lz4kd_encode_private.h | 135 ++++++++++
  lib/lz4kd/lz4kd_private.h        | 304 ++++++++++++++++++++++
- 13 files changed, 1441 insertions(+), 1 deletion(-)
+ 11 files changed, 1432 insertions(+)
  create mode 100644 crypto/lz4kd.c
  create mode 100644 include/linux/lz4kd.h
  create mode 100644 lib/lz4kd/Makefile
@@ -167,52 +169,6 @@ index 0000000..03e8045
 +MODULE_LICENSE("GPL");
 +MODULE_DESCRIPTION("LZ4KD Compression Algorithm");
 +MODULE_ALIAS_CRYPTO("lz4kd");
-diff --git a/drivers/block/zram/Kconfig b/drivers/block/zram/Kconfig
-index 668c6bf..4e655cf 100644
---- a/drivers/block/zram/Kconfig
-+++ b/drivers/block/zram/Kconfig
-@@ -2,7 +2,7 @@
- config ZRAM
- 	tristate "Compressed RAM block device support"
- 	depends on BLOCK && SYSFS && ZSMALLOC && CRYPTO
--	depends on CRYPTO_LZO || CRYPTO_ZSTD || CRYPTO_LZ4 || CRYPTO_LZ4HC || CRYPTO_842
-+	depends on CRYPTO_LZO || CRYPTO_ZSTD || CRYPTO_LZ4 || CRYPTO_LZ4HC || CRYPTO_LZ4KD || CRYPTO_842
- 	help
- 	  Creates virtual block devices called /dev/zramX (X = 0, 1, ...).
- 	  Pages written to these disks are compressed and stored in memory
-@@ -39,6 +39,10 @@ config ZRAM_DEF_COMP_LZ4HC
- 	bool "lz4hc"
- 	depends on CRYPTO_LZ4HC
- 
-+config ZRAM_DEF_COMP_LZ4KD
-+	bool "lz4kd"
-+	depends on CRYPTO_LZ4KD
-+
- config ZRAM_DEF_COMP_842
- 	bool "842"
- 	depends on CRYPTO_842
-@@ -52,6 +56,7 @@ config ZRAM_DEF_COMP
- 	default "lz4" if ZRAM_DEF_COMP_LZ4
- 	default "lzo" if ZRAM_DEF_COMP_LZO
- 	default "lz4hc" if ZRAM_DEF_COMP_LZ4HC
-+	default "lz4kd" if ZRAM_DEF_COMP_LZ4KD
- 	default "842" if ZRAM_DEF_COMP_842
- 
- config ZRAM_WRITEBACK
-diff --git a/drivers/block/zram/zcomp.c b/drivers/block/zram/zcomp.c
-index 0916de9..d190b4e 100644
---- a/drivers/block/zram/zcomp.c
-+++ b/drivers/block/zram/zcomp.c
-@@ -25,6 +25,9 @@ static const char * const backends[] = {
- #if IS_ENABLED(CONFIG_CRYPTO_LZ4HC)
- 	"lz4hc",
- #endif
-+#if IS_ENABLED(CONFIG_CRYPTO_LZ4KD)
-+	"lz4kd",
-+#endif
- #if IS_ENABLED(CONFIG_CRYPTO_842)
- 	"842",
- #endif
 diff --git a/include/linux/lz4kd.h b/include/linux/lz4kd.h
 new file mode 100644
 index 0000000..3f74828
