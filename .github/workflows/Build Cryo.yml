@@ -1239,39 +1239,62 @@ jobs:
           if [ "${SUSFS_SUPPORT:-false}" != "true" ]; then
             echo "ℹ️ SUSFS nonaktif, patch SUSFS manager dilewati."
           elif [ "$KSU_MANAGER" = "KowSU" ]; then
-            # KowSU tidak cocok dengan 10_enable_susfs_for_ksu.patch upstream (sucompat/supercall
-            # sudah diubah, dan hook syscall-table diganti hook manual SUSFS). Pakai patch KowSU
-            # yang sudah di-merge. Dicoba dari yang terbaru ke yang lama; yang pertama cocok dipakai.
-            #   kowsu-susfs-9c3618d: dibuat terhadap KowSU master 9c3618d (2026-11-29)
-            #   kowsu-susfs-44758e1: dibuat terhadap KowSU 44758e1 (lebih lama)
+            # Try the requested/current KowSU revision first; only use a known-good
+            # source revision when no custom ksu_ref was supplied.
             KOWSU_PATCH_BASE="https://raw.githubusercontent.com/HappoLaw/Kernel_builder/refs/heads/Builders/.github/Patches/kowsu-susfs"
             KOWSU_PATCH_NAMES="kowsu-susfs-9c3618d.patch kowsu-susfs-44758e1.patch"
-            KOWSU_DONE=0
             for KOWSU_NAME in $KOWSU_PATCH_NAMES; do
-              KOWSU_PATCH_URL="$KOWSU_PATCH_BASE/$KOWSU_NAME"
               KOWSU_PATCH="$TMPD/$KOWSU_NAME"
-              curl -fsSL --retry 3 --retry-delay 2 -o "$KOWSU_PATCH" "$KOWSU_PATCH_URL" && [ -s "$KOWSU_PATCH" ] \
-                || die "Gagal unduh patch KowSU+SUSFS: $KOWSU_PATCH_URL"
-              if patch -d "$KSU_ROOT" -p1 -R --batch --dry-run -s -f < "$KOWSU_PATCH" >/dev/null 2>&1; then
-                echo "✅ Patch SUSFS sudah terpasang di KowSU ($KOWSU_NAME)"
-                KOWSU_DONE=1
-                break
-              elif patch -d "$KSU_ROOT" -p1 --forward --batch --dry-run < "$KOWSU_PATCH" >"$TMPD/kowsu-dry.log" 2>&1; then
-                patch -d "$KSU_ROOT" -p1 --forward --batch -s --no-backup-if-mismatch < "$KOWSU_PATCH" \
-                  || die "Patch KowSU+SUSFS ($KOWSU_NAME) gagal saat diterapkan"
-                echo "✅ Patch SUSFS berhasil dipasang di KowSU ($KOWSU_NAME)"
-                grep -qi "fuzz" "$TMPD/kowsu-dry.log" && echo "::warning::Patch KowSU+SUSFS ($KOWSU_NAME) diterapkan dengan fuzz; periksa hasilnya."
-                KOWSU_DONE=1
-                break
-              else
-                echo "ℹ️ $KOWSU_NAME tidak cocok dengan KowSU ref ${KSU_REF:-${KSU_REF_USED:-?}}, mencoba patch berikutnya..."
-              fi
+              curl -fsSL --retry 3 --retry-delay 2 -o "$KOWSU_PATCH" "$KOWSU_PATCH_BASE/$KOWSU_NAME" && [ -s "$KOWSU_PATCH" ] \
+                || die "Failed to download KowSU+SUSFS patch: $KOWSU_NAME"
             done
-            if [ "$KOWSU_DONE" != 1 ]; then
-              cat "$TMPD/kowsu-dry.log"
-              echo "::warning::Tidak ada patch KowSU+SUSFS ($KOWSU_PATCH_NAMES) yang cocok dengan KowSU ref ${KSU_REF:-${KSU_REF_USED:-?}}. SUSFS dinonaktifkan untuk build ini."
-              SUSFS_SUPPORT=false
-              echo "SUSFS_SUPPORT=false" >> "$GITHUB_ENV"
+
+            apply_kowsu_susfs() {
+              local name patch_file
+              for name in $KOWSU_PATCH_NAMES; do
+                patch_file="$TMPD/$name"
+                if git -C "$KSU_ROOT" apply --check --reverse "$patch_file" >/dev/null 2>&1; then
+                  echo "✅ KowSU+SUSFS patch already applied ($name)"
+                  return 0
+                elif git -C "$KSU_ROOT" apply --check "$patch_file" >"$TMPD/$name.log" 2>&1; then
+                  git -C "$KSU_ROOT" apply "$patch_file" || die "Failed to apply $name"
+                  echo "✅ KowSU+SUSFS patch applied ($name)"
+                  return 0
+                else
+                  echo "ℹ️ $name does not match KowSU $(git -C "$KSU_ROOT" rev-parse --short HEAD)"
+                fi
+              done
+              return 1
+            }
+
+            if ! apply_kowsu_susfs; then
+              if [ -n "${KSU_REF:-}" ]; then
+                cat "$TMPD"/kowsu-susfs-*.patch.log
+                die "No KowSU+SUSFS patch matches requested ref '$KSU_REF'. Clear ksu_ref to use a compatible revision, or disable SUSFS explicitly."
+              fi
+              [ -z "$(git -C "$KSU_ROOT" status --porcelain)" ] \
+                || die "KowSU source has uncommitted changes; refusing to switch revisions"
+              KOWSU_DONE=0
+              for KOWSU_COMPAT in 9c3618dbf10ffb533b9d6dc6b3f1daf8bce1141a 44758e199257bb973aa6ca5b3a393c1b21694408; do
+                git -C "$KSU_ROOT" cat-file -e "$KOWSU_COMPAT^{commit}" 2>/dev/null \
+                  || git -C "$KSU_ROOT" fetch --depth=1 origin "$KOWSU_COMPAT" \
+                  || continue
+                git -C "$KSU_ROOT" checkout --detach "$KOWSU_COMPAT" \
+                  || die "Failed to check out compatible KowSU revision $KOWSU_COMPAT"
+                if apply_kowsu_susfs; then
+                  KOWSU_DONE=1
+                  KSU_REF_USED="master@${KOWSU_COMPAT:0:8} (compatible SUSFS revision)"
+                  echo "KSU_REF_USED=$KSU_REF_USED" >> "$GITHUB_ENV"
+                  echo "::notice::KowSU+SUSFS: using compatible revision $KOWSU_COMPAT"
+                  break
+                fi
+              done
+              [ "$KOWSU_DONE" = 1 ] \
+                || die "No compatible KowSU+SUSFS patch was found; refusing to silently disable SUSFS"
+            else
+              KOWSU_HEAD=$(git -C "$KSU_ROOT" rev-parse --short HEAD)
+              KSU_REF_USED="${KSU_REF_USED:-master}@$KOWSU_HEAD"
+              echo "KSU_REF_USED=$KSU_REF_USED" >> "$GITHUB_ENV"
             fi
           elif [ "${NEED_SUSFS_PATCH:-0}" != 1 ]; then
             echo "✅ $KSU_MANAGER sudah memakai SUSFS bawaan. Patch manual dilewati."
