@@ -661,35 +661,35 @@ jobs:
           fi
           echo "::endgroup::"
 
-      - name: "🛠️ Fix clang -Wunsequenced-volatile (sched/topology jiffies)"
+      - name: "🛠️ Fix Clang -Wunsequenced-volatile (scheduler topology)"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         run: |
           set -euo pipefail
-          # sd_init() membaca `jiffies` (volatile) dua kali di satu initializer
-          # (.last_balance dan .next_decay_max_lb_cost). Clang baru menganggapnya
-          # "unsequenced accesses to volatile" dan -Werror menggagalkan build.
-          # Perbaikan: isi .next_decay_max_lb_cost dari .last_balance setelah
-          # initializer (nilainya sama, hanya satu akses volatile per titik urut).
-          # Idempotent: aman di re-run dan di source yang sudah benar.
+          # sd_init() reads `jiffies` (volatile) twice in a single initializer
+          # (.last_balance and .next_decay_max_lb_cost). Newer Clang reports this as
+          # "unsequenced accesses to volatile", and -Werror fails the build.
+          # Fix: assign .next_decay_max_lb_cost from .last_balance after the
+          # initializer (same value, only one volatile access per sequence point).
+          # Idempotent: safe to rerun on already-corrected sources.
           python3 - <<'PY'
           import re, sys
           p = "kernel/sched/topology.c"
           try:
               t = open(p).read()
           except FileNotFoundError:
-              print(f"ℹ️ {p} tidak ada, dilewati"); sys.exit(0)
+              print(f"ℹ️ {p} not found, skipping"); sys.exit(0)
           pat = re.compile(r"^[ \t]*\.next_decay_max_lb_cost[ \t]*=[ \t]*jiffies,[ \t]*\n", re.M)
           anchor = "\tsd_span = sched_domain_span(sd);\n"
           if not pat.search(t):
-              print("✅ topology.c: tidak ada double-read jiffies di initializer (sudah benar), dilewati"); sys.exit(0)
+              print("✅ topology.c: no duplicate jiffies read in the initializer (already fixed), skipping"); sys.exit(0)
           if t.count(anchor) != 1:
-              print(f"::warning::topology.c: anchor sd_span ditemukan {t.count(anchor)}x, perbaikan tidak diterapkan"); sys.exit(0)
+              print(f"::warning::topology.c: sd_span anchor found {t.count(anchor)} times; fix not applied"); sys.exit(0)
           t = pat.sub("", t, count=1)
-          fix = ("\t/* clang: satu akses volatile ke jiffies per titik urut (-Wunsequenced-volatile) */\n"
+          fix = ("\t/* Clang: one volatile access to jiffies per sequence point (-Wunsequenced-volatile) */\n"
                  "\tsd->next_decay_max_lb_cost = sd->last_balance;\n\n")
           t = t.replace(anchor, fix + anchor, 1)
           open(p, "w").write(t)
-          print("✅ topology.c: .next_decay_max_lb_cost dipindah keluar dari initializer")
+          print("✅ topology.c: .next_decay_max_lb_cost moved out of the initializer")
           PY
           grep -n 'next_decay_max_lb_cost' kernel/sched/topology.c || true
 
