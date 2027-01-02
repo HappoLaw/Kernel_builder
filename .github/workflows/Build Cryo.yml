@@ -496,7 +496,6 @@ jobs:
           # Use scripts/config for safe config manipulation
           scripts/config --file "$CONFIG_FILE" \
             -e CONFIG_KALLSYMS \
-            -e CONFIG_KALLSYMS_ALL \
             -e CONFIG_TCP_CONG_ADVANCED \
             -d CONFIG_TCP_CONG_BIC \
             -d CONFIG_TCP_CONG_HTCP \
@@ -511,7 +510,7 @@ jobs:
             -e CONFIG_TMPFS_POSIX_ACL \
             -e CONFIG_WQ_POWER_EFFICIENT_DEFAULT \
             -e CONFIG_PM_WAKELOCKS \
-            --set-val CONFIG_PM_WAKELOCKS_LIMIT 100 \
+            --set-val CONFIG_PM_WAKELOCKS_LIMIT 1000 \
             -e CONFIG_PM_WAKELOCKS_GC \
             -e CONFIG_SUSPEND \
             -e CONFIG_SUSPEND_FREEZER \
@@ -528,11 +527,20 @@ jobs:
             -d CONFIG_KERNEL_BZIP2 \
             -d CONFIG_KERNEL_UNCOMPRESSED \
             -e CONFIG_NO_HZ_IDLE \
-            -e CONFIG_HZ_250 \
-            -e CONFIG_KPROFILES 
-          
-          # Remove duplicate lines safely
-          sed -i '/ZRAM_DEF_COMP_LZO/d' "$CONFIG_FILE" || true
+            -d CONFIG_HZ_100 \
+            -d CONFIG_HZ_250 \
+            -d CONFIG_HZ_500 \
+            -d CONFIG_HZ_1000 \
+            -e CONFIG_HZ_300 \
+            --set-val CONFIG_HZ 300 \
+            -e CONFIG_KPROFILES
+
+          # CONFIG_KALLSYMS_ALL hanya diperlukan untuk varian KSU/KPM; rampingkan varian NoKSU
+          if [ "${{ matrix.ksu }}" = "ksu" ]; then
+            scripts/config --file "$CONFIG_FILE" -e CONFIG_KALLSYMS_ALL
+          else
+            scripts/config --file "$CONFIG_FILE" -d CONFIG_KALLSYMS_ALL
+          fi
 
 
           #Petakan konfigurasi otomatis untuk shuedule
@@ -1825,7 +1833,20 @@ jobs:
             echo 'KBUILD_CFLAGS += -Wno-implicit-function-declaration' >> Makefile
           fi
           # Tool host (dtc): redam peringatan clang baru. Harus KBUILD_HOSTCFLAGS, bukan HOSTCFLAGS.
-          echo 'KBUILD_HOSTCFLAGS += -Wno-unused-but-set-global' >> Makefile
+          # -Wno-unused-but-set-global hanya dikenal clang; HOSTCC gcc Ubuntu menolaknya
+          # ("unrecognized command-line option" di log). Pasang hanya bila HOSTCC clang.
+          printf '%s\n' \
+            'ifneq ($(findstring clang,$(shell $(HOSTCC) --version 2>/dev/null)),)' \
+            'KBUILD_HOSTCFLAGS += -Wno-unused-but-set-global' \
+            'endif' >> Makefile
+          # scripts/basic/cc-wrapper.c (ada di source kernel): write() tanpa cek return
+          echo 'KBUILD_HOSTCFLAGS += -Wno-unused-result' >> Makefile
+          # HDRTEST (usr/include) memakai UAPI_CFLAGS sendiri (-std=c90) dan mengabaikan
+          # KBUILD_CFLAGS, jadi "// comment" di header uapi vendor (mis. sail_mbox.h)
+          # memicu -Wcomment. Redam langsung di flag header-test.
+          if [ -f usr/include/Makefile ] && grep -q '^UAPI_CFLAGS' usr/include/Makefile; then
+            echo 'UAPI_CFLAGS += -Wno-comment' >> usr/include/Makefile
+          fi
           
           echo "✅ Flag Makefile ($TOOLCHAIN_TYPE) ditambahkan"
 
@@ -2455,7 +2476,7 @@ jobs:
           echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
           echo "  ℹ Active LTO Mode: $LTO_MODE"
           
-          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_HZ_300 CONFIG_LRU_GEN_ENABLED CONFIG_WQ_POWER_EFFICIENT_DEFAULT CONFIG_BOEFFLA_WL_BLOCKER CONFIG_KPROFILES CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2489,12 +2510,12 @@ jobs:
           # Tool host (resolve_btfids, dtc, dll.) pakai gcc Ubuntu; kernel tetap dikompilasi clang custom
           HOST="HOSTCC=gcc HOSTCXX=g++ HOSTLD=ld HOSTAR=ar"
           make ARCH=arm64 LLVM=1 $HOST O=out "$DEFCONFIG_NAME"
-          # samakan dengan jalur build.sh (LTO=full)
+          # custom-tools memakai Thin LTO; android-tools memakai Full LTO
           scripts/config --file out/.config -e LTO_CLANG_THIN -d LTO_CLANG_FULL
           make ARCH=arm64 LLVM=1 $HOST O=out olddefconfig
 
           # Pastikan config penting tidak hilang setelah resolusi dependensi
-          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_HZ_300 CONFIG_LRU_GEN_ENABLED CONFIG_WQ_POWER_EFFICIENT_DEFAULT CONFIG_BOEFFLA_WL_BLOCKER CONFIG_KPROFILES CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2775,6 +2796,7 @@ jobs:
         id: package
         env:
           RELEASE_SUFFIX: ${{ inputs.release_suffix }}
+          TOOLCHAIN_TYPE: ${{ inputs.toolchain_type || 'android-tools' }}
         run: |
           set -e
 
@@ -2819,7 +2841,7 @@ jobs:
           +--------------------- * - + - * ---------------------+
           |                                                     |
           |  * Topaz AUTHORITY ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~|
-          |   • Full LTO + Tick Rate 250 HZ                     |
+          |   • Full LTO + Tick Rate 300 HZ                     |
           |   • Extra TCP Congestion With BBR v3 Support        |
           |   • Seasoned Stock Kernel                           |
           |                                                     |
@@ -2827,7 +2849,7 @@ jobs:
           |   • Custom Clang  / AOSP Clang r614150              |
           |                                                     |
           |  * YOUR AUTHORITY (ROOT & SECURITY) ~~~~~~~~~~~~~~~ |
-          |   • Vanilla & BakaSU (Multi Manager Support)        |
+          |   • Vanilla & KSU (Multi Manager Support)           |
           |   • Integrated with SUSFS (GKI A13-5.15)            |
           |   • Metamodule Nomount built-in Support             |
           |   • Baseband-guard v1 Support                       |
@@ -2847,7 +2869,22 @@ jobs:
           +--------------------- * - + - * ---------------------+
           Installing Topaz Kernel...
           EOF
-          
+
+          # Sesuaikan baris LTO di banner dengan mode LTO aktual (bukan teks statis)
+          LTO_TXT="Full"
+          [ "$TOOLCHAIN_TYPE" = "custom-tools" ] && LTO_TXT="Thin"
+          LTO_FILE=$(find ./artifacts -type f -name lto_info.txt -print -quit 2>/dev/null || true)
+          if [ -n "$LTO_FILE" ]; then
+            case "$(awk 'NR==1{print $2}' "$LTO_FILE")" in
+              thin) LTO_TXT="Thin" ;;
+              full) LTO_TXT="Full" ;;
+            esac
+          fi
+          OLD_LINE=$(grep -F 'Full LTO + Tick Rate 300 HZ' AnyKernel3/banner)
+          NEW_LINE="|   • $(printf '%-48s' "${LTO_TXT} LTO + Tick Rate 300 HZ")|"
+          awk -v old="$OLD_LINE" -v new="$NEW_LINE" '$0==old{print new;next}{print}' AnyKernel3/banner > AnyKernel3/banner.tmp
+          mv AnyKernel3/banner.tmp AnyKernel3/banner
+
           # Create ZIP
           DATE_WIB=$(TZ=Europe/Kyiv date +'%Y-%m-%d')
           ZIP_NAME="TopazDaily${RELEASE_SUFFIX:+-$RELEASE_SUFFIX}-${DATE_WIB}.zip"
@@ -2997,6 +3034,16 @@ jobs:
           [ -n "$BT" ] && BUILD_TOOLS=$(head -n1 "$BT" | tr -d '\r\n')
           BUILD_TOOLS=$(printf '%s' "$BUILD_TOOLS" | esc)
 
+          LTO_TEXT="Full"
+          [ "$TOOLCHAIN_TYPE" = "custom-tools" ] && LTO_TEXT="Thin"
+          LTO_FILE=$(find ./artifacts -type f -name 'lto_info.txt' -print -quit 2>/dev/null || true)
+          if [ -n "$LTO_FILE" ]; then
+            case "$(awk 'NR==1{print $2}' "$LTO_FILE")" in
+              thin) LTO_TEXT="Thin" ;;
+              full) LTO_TEXT="Full" ;;
+            esac
+          fi
+
           if [ "$BUILD_RESULT" = "success" ] && [ "$JOB_STATUS" = "success" ]; then
             # ───── SUKSES ─────
             IMAGES=$(cd AnyKernel3 && ls Image.* 2>/dev/null | sed 's/^Image\.//' | paste -sd, - | sed 's/,/, /g')
@@ -3027,8 +3074,8 @@ jobs:
               "Branch" "android13-5.15 (GKI), kernel.lnx.5.15.r16-rel (CLO)" \
               "Device" "${DEVICE_NAME}")
             CONF=$(printf '%-12s : %s\n' \
-              "LTO" "Full" \
-              "Tick Rate" "250 Hz" \
+              "LTO" "${LTO_TEXT}" \
+              "Tick Rate" "300 Hz" \
               "Images" "${IMAGES}" \
               "Variant" "${VARIANT_TEXT}" \
               "KSU Manager" "${MANAGER}" \

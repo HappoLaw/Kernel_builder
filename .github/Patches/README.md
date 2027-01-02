@@ -14,6 +14,10 @@ Patch files in this directory are build inputs. Before changing or removing one,
 | `kowsu-susfs/kowsu-susfs-9c3618d.patch` | KowSU master at `9c3618d` (noted in the workflow as 2026-11-29) | KowSU + SUSFS path in all three build workflows. |
 | `kowsu-susfs/kowsu-susfs-44758e1.patch` | KowSU revision `44758e1`; older compatibility patch | KowSU + SUSFS fallback path in all three build workflows. |
 | `crypto-lz4kd.patch` | LZ4KD encoder/decoder and crypto compressor (`CONFIG_CRYPTO_LZ4KD`) ported from `topnotchfreaks/kernel_msm-5.15` branch `zepharo`; verified to apply to both the `google` and `codelinaro` bases. Leaves zram untouched: the ROM's zram module selects it via `comp_algorithm`. | Gemink build workflow (input `lz4kdCompressor`). |
+| `boefflaWLB.patch` | Boeffla Wakelock Blocker v2.1.0 (flow-aware limiter with `safe_mode`, `grace_ms`, `flow_ms`, hard wakeups untouched). | Main GKI/CLO and Gemink build workflows. |
+| `gki_ptrace.patch` | Clears/passes `ptrace_message` to avoid stale PID leaks across ptrace stops/detaches. | Main GKI/CLO and Gemink build workflows. |
+| `unicode_bypass_fix_6.1-.patch` | UTF-8 empty-decomposition normalization fix in `fs/unicode/utf8-norm.c`. | Main GKI/CLO and Gemink build workflows. |
+| `susfs_stat_fix.rs` | Rust patcher helper used during GKICA SUSFS integration on `fs/stat.c`. | GKICA build workflow. |
 | `ds28e16-halt-after-3-reset-failures.patch` | Local DS28E16 reset handling change | Not referenced by the current build workflows. Confirm its intended source and target before wiring it into a build. |
 
 ## Maintenance

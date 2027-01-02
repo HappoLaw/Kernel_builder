@@ -86,10 +86,10 @@ Refinements (Cryo, 2026):
  kernel/supercall/dispatch.c       | 498 ++++++++++++++++++++++++++++-
  kernel/supercall/supercall.c      |  50 +++-
  kernel/supercall/supercall.h      |   2 +
- kernel/hook/syscall_hook_manager.c |   8 +++
+ kernel/hook/syscall_hook_manager.c |   9 +++
  kernel/hook/syscall_hook_manager.h |   1 +
  uapi/supercall.h                 |   4 +++
- 13 files changed, 1684 insertions(+), 73 deletions(-)
+ 13 files changed, 1685 insertions(+), 73 deletions(-)
 
 diff --git a/kernel/Kbuild b/kernel/Kbuild
 index a3e588e..e9ecdf8 100644
@@ -1547,8 +1547,7 @@ diff --git a/kernel/hook/syscall_hook_manager.c b/kernel/hook/syscall_hook_manag
 index 4c7bb1a..5e7f193 100644
 --- a/kernel/hook/syscall_hook_manager.c
 +++ b/kernel/hook/syscall_hook_manager.c
-@@ -235,1 +235,9 @@
- #endif
+@@ -241,1 +241,10 @@
 +bool ksu_syscall_hook_manager_ready(void)
 +{
 +#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
@@ -1557,6 +1556,8 @@ index 4c7bb1a..5e7f193 100644
 +    return false;
 +#endif
 +}
++
+ void __init ksu_syscall_hook_manager_init(void)
 diff --git a/kernel/hook/syscall_hook_manager.h b/kernel/hook/syscall_hook_manager.h
 index 76d01af..07e350c 100644
 --- a/kernel/hook/syscall_hook_manager.h
@@ -1589,21 +1590,27 @@ index ebd6061..1c437bf 100644
 @@ -30,1 +32,2 @@
  #include "hook/tp_marker.h"
 +#include "hook/syscall_hook_manager.h"
-@@ -71,1 +75,6 @@ static int do_get_info(void __user *arg)
-+#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
+@@ -71,1 +75,9 @@ static int do_get_info(void __user *arg)
++#if defined(CONFIG_KSU_SUSFS)
++    /* kernel/Kbuild does not build hook/syscall_hook_manager.o with SUSFS: inline hooks */
++    cmd.flags |= KSU_GET_INFO_FLAG_HOOK_SUSFS_INLINE | KSU_GET_INFO_FLAG_HOOK_READY;
++#elif defined(CONFIG_KPROBES) && defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
 +    cmd.flags |= KSU_GET_INFO_FLAG_HOOK_TRACEPOINT;
 +    if (ksu_syscall_hook_manager_ready())
 +        cmd.flags |= KSU_GET_INFO_FLAG_HOOK_READY;
 +#endif
      cmd.features = KSU_FEATURE_MAX;
-@@ -99,1 +108,6 @@ static int do_get_info_legacy(void __user *arg)
-+#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
+@@ -99,1 +111,9 @@ static int do_get_info_legacy(void __user *arg)
++#if defined(CONFIG_KSU_SUSFS)
++    /* kernel/Kbuild does not build hook/syscall_hook_manager.o with SUSFS: inline hooks */
++    cmd.flags |= KSU_GET_INFO_FLAG_HOOK_SUSFS_INLINE | KSU_GET_INFO_FLAG_HOOK_READY;
++#elif defined(CONFIG_KPROBES) && defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
 +    cmd.flags |= KSU_GET_INFO_FLAG_HOOK_TRACEPOINT;
 +    if (ksu_syscall_hook_manager_ready())
 +        cmd.flags |= KSU_GET_INFO_FLAG_HOOK_READY;
 +#endif
      cmd.features = KSU_FEATURE_MAX;
-@@ -375,8 +377,11 @@ static int do_uid_should_umount(void __user *arg)
+@@ -375,8 +383,11 @@ static int do_uid_should_umount(void __user *arg)
  static int do_get_manager_appid(void __user *arg)
  {
      struct ksu_get_manager_appid_cmd cmd;
@@ -1616,7 +1623,7 @@ index ebd6061..1c437bf 100644
  
      if (copy_to_user(arg, &cmd, sizeof(cmd))) {
          pr_err("get_manager_appid: copy_to_user failed\n");
-@@ -779,21 +784,26 @@ static int add_try_umount(void __user *arg)
+@@ -779,21 +790,26 @@ static int add_try_umount(void __user *arg)
      return 0;
  }
  
@@ -1650,7 +1657,7 @@ index ebd6061..1c437bf 100644
  
      if (copy_to_user(arg, &cmd, sizeof(cmd))) {
          pr_err("get_hook_mode: copy_to_user failed\n");
-@@ -953,7 +963,407 @@ out:
+@@ -953,7 +969,407 @@ out:
  }
  
  // IOCTL handlers mapping table
@@ -2059,7 +2066,7 @@ index ebd6061..1c437bf 100644
  static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
      {
          .cmd = KSU_IOCTL_GRANT_ROOT,
-@@ -1137,6 +1547,74 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
+@@ -1137,6 +1553,74 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
          .handler = do_get_version_tag,
          .perm_check = manager_or_root
      },

@@ -309,6 +309,22 @@ box_bot
 ui_print " "
 
 if [ -f "$AKHOME/$selected_kernel" ]; then
+  # Verifikasi integritas image terhadap SHA256SUMS (POSIX-safe untuk ash/toybox)
+  SUMFILE="$AKHOME/SHA256SUMS"
+  [ -f "$SUMFILE" ] || abort "SHA256SUMS tidak ditemukan di paket | Missing SHA256SUMS."
+  SUM_LINE=""
+  while IFS= read -r line; do
+    case "$line" in
+      *"  $selected_kernel"|*" *$selected_kernel") SUM_LINE="$line"; break ;;
+    esac
+  done < "$SUMFILE"
+  [ -n "$SUM_LINE" ] || abort "Checksum untuk $selected_kernel tidak ada di SHA256SUMS."
+  command -v sha256sum >/dev/null 2>&1 \
+    || abort "sha256sum tidak tersedia untuk memverifikasi $selected_kernel."
+  (cd "$AKHOME" && printf '%s\n' "$SUM_LINE" | sha256sum -c - >/dev/null 2>&1) \
+    || abort "Checksum $selected_kernel tidak cocok | SHA256 mismatch!"
+  ui_print "  > Checksum OK : $selected_kernel"
+
   ui_print "Flashing: $selected_kernel"
   mv -f "$AKHOME/$selected_kernel" "$AKHOME/Image"
 else

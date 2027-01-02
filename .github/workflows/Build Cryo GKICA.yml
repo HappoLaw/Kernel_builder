@@ -484,7 +484,6 @@ jobs:
           # Use scripts/config for safe config manipulation
           scripts/config --file "$CONFIG_FILE" \
             -e CONFIG_KALLSYMS \
-            -e CONFIG_KALLSYMS_ALL \
             -e CONFIG_TCP_CONG_ADVANCED \
             -d CONFIG_TCP_CONG_BIC \
             -d CONFIG_TCP_CONG_HTCP \
@@ -499,7 +498,7 @@ jobs:
             -e CONFIG_TMPFS_POSIX_ACL \
             -e CONFIG_WQ_POWER_EFFICIENT_DEFAULT \
             -e CONFIG_PM_WAKELOCKS \
-            --set-val CONFIG_PM_WAKELOCKS_LIMIT 100 \
+            --set-val CONFIG_PM_WAKELOCKS_LIMIT 1000 \
             -e CONFIG_PM_WAKELOCKS_GC \
             -e CONFIG_SUSPEND \
             -e CONFIG_SUSPEND_FREEZER \
@@ -517,10 +516,14 @@ jobs:
             -d CONFIG_KERNEL_UNCOMPRESSED \
             -e CONFIG_NO_HZ_IDLE \
             -e CONFIG_HZ_250 \
-            -e CONFIG_KPROFILES 
-          
-          # Remove duplicate lines safely
-          sed -i '/ZRAM_DEF_COMP_LZO/d' "$CONFIG_FILE" || true
+            -e CONFIG_KPROFILES
+
+          # CONFIG_KALLSYMS_ALL hanya diperlukan untuk varian KSU/KPM; rampingkan varian NoKSU
+          if [ "${{ matrix.ksu }}" = "ksu" ]; then
+            scripts/config --file "$CONFIG_FILE" -e CONFIG_KALLSYMS_ALL
+          else
+            scripts/config --file "$CONFIG_FILE" -d CONFIG_KALLSYMS_ALL
+          fi
 
 
           #Petakan konfigurasi otomatis untuk shuedule
@@ -1798,7 +1801,20 @@ jobs:
             echo 'KBUILD_CFLAGS += -Wno-implicit-function-declaration' >> Makefile
           fi
           # Tool host (dtc): redam peringatan clang baru. Harus KBUILD_HOSTCFLAGS, bukan HOSTCFLAGS.
-          echo 'KBUILD_HOSTCFLAGS += -Wno-unused-but-set-global' >> Makefile
+          # -Wno-unused-but-set-global hanya dikenal clang; HOSTCC gcc Ubuntu menolaknya
+          # ("unrecognized command-line option" di log). Pasang hanya bila HOSTCC clang.
+          printf '%s\n' \
+            'ifneq ($(findstring clang,$(shell $(HOSTCC) --version 2>/dev/null)),)' \
+            'KBUILD_HOSTCFLAGS += -Wno-unused-but-set-global' \
+            'endif' >> Makefile
+          # scripts/basic/cc-wrapper.c (ada di source kernel): write() tanpa cek return
+          echo 'KBUILD_HOSTCFLAGS += -Wno-unused-result' >> Makefile
+          # HDRTEST (usr/include) memakai UAPI_CFLAGS sendiri (-std=c90) dan mengabaikan
+          # KBUILD_CFLAGS, jadi "// comment" di header uapi vendor (mis. sail_mbox.h)
+          # memicu -Wcomment. Redam langsung di flag header-test.
+          if [ -f usr/include/Makefile ] && grep -q '^UAPI_CFLAGS' usr/include/Makefile; then
+            echo 'UAPI_CFLAGS += -Wno-comment' >> usr/include/Makefile
+          fi
           
           echo "✅ Flag Makefile ($TOOLCHAIN_TYPE) ditambahkan"
 
@@ -2479,7 +2495,7 @@ jobs:
           fi
           echo "Membaca $CONFIG_OUT"
 
-          CHECK_LIST="CONFIG_LTO_CLANG_FULL CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_LTO_CLANG_FULL CONFIG_TCP_CONG_BBR3 CONFIG_LRU_GEN_ENABLED CONFIG_WQ_POWER_EFFICIENT_DEFAULT CONFIG_KPROFILES CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2518,7 +2534,7 @@ jobs:
           make ARCH=arm64 LLVM=1 $HOST O=out olddefconfig
 
           # Pastikan config penting tidak hilang setelah resolusi dependensi
-          CHECK_LIST="CONFIG_LTO_CLANG_FULL CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_LTO_CLANG_FULL CONFIG_TCP_CONG_BBR3 CONFIG_LRU_GEN_ENABLED CONFIG_WQ_POWER_EFFICIENT_DEFAULT CONFIG_KPROFILES CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2834,7 +2850,7 @@ jobs:
           |   • Custom Clang  / AOSP Clang r614150              |
           |                                                     |
           |  * YOUR AUTHORITY (ROOT & SECURITY) ~~~~~~~~~~~~~~~ |
-          |   • Vanilla & BakaSU (Multi Manager Support)        |
+          |   • Vanilla & KSU (Multi Manager Support)           |
           |   • Integrated with SUSFS (GKI A13-5.15)            |
           |   • Metamodule Nomount built-in Support             |
           |   • Baseband-guard v1 Support                       |

@@ -36,10 +36,10 @@ The pershoot patch is unchanged and remains the one for dev-susfs.
  kernel/supercall/dispatch.c       | 496 +++++++++++++++++++++++++++-
  kernel/supercall/supercall.c      |  51 ++-
  kernel/supercall/supercall.h      |   2 +
- kernel/hook/syscall_hook_manager.c |   8 +++
+ kernel/hook/syscall_hook_manager.c |   9 +++
  kernel/hook/syscall_hook_manager.h |   1 +
  uapi/supercall.h                 |   4 +++
- 13 files changed, 1723 insertions(+), 70 deletions(-)
+ 13 files changed, 1724 insertions(+), 70 deletions(-)
 
 diff --git a/kernel/Kbuild b/kernel/Kbuild
 index 17febd0..d300568 100644
@@ -1537,8 +1537,7 @@ diff --git a/kernel/hook/syscall_hook_manager.c b/kernel/hook/syscall_hook_manag
 index 4c7bb1a..5e7f193 100644
 --- a/kernel/hook/syscall_hook_manager.c
 +++ b/kernel/hook/syscall_hook_manager.c
-@@ -235,1 +235,9 @@
- #endif
+@@ -237,1 +237,10 @@
 +bool ksu_syscall_hook_manager_ready(void)
 +{
 +#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
@@ -1547,6 +1546,8 @@ index 4c7bb1a..5e7f193 100644
 +    return false;
 +#endif
 +}
++
+ void __init ksu_syscall_hook_manager_init(void)
 diff --git a/kernel/hook/syscall_hook_manager.h b/kernel/hook/syscall_hook_manager.h
 index 76d01af..07e350c 100644
 --- a/kernel/hook/syscall_hook_manager.h
@@ -1579,28 +1580,34 @@ index 9f0bb00..c57e156 100644
 @@ -23,1 +25,2 @@
  #include "hook/tp_marker.h"
 +#include "hook/syscall_hook_manager.h"
-@@ -63,5 +66,10 @@ static int do_get_info(void __user *arg)
+@@ -63,5 +66,13 @@ static int do_get_info(void __user *arg)
      if (ksu_preinit_enabled_param() && !ksu_late_loaded) {
          cmd.flags |= KSU_GET_INFO_FLAG_PREINIT;
      }
-+#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
++#if defined(CONFIG_KSU_SUSFS)
++    /* kernel/Kbuild does not build hook/syscall_hook_manager.o with SUSFS: inline hooks */
++    cmd.flags |= KSU_GET_INFO_FLAG_HOOK_SUSFS_INLINE | KSU_GET_INFO_FLAG_HOOK_READY;
++#elif defined(CONFIG_KPROBES) && defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
 +    cmd.flags |= KSU_GET_INFO_FLAG_HOOK_TRACEPOINT;
 +    if (ksu_syscall_hook_manager_ready())
 +        cmd.flags |= KSU_GET_INFO_FLAG_HOOK_READY;
 +#endif
      cmd.features = KSU_FEATURE_MAX;
      cmd.uapi_version = KERNEL_SU_UAPI_VERSION;
-@@ -98,4 +107,9 @@ static int do_get_info_legacy(void __user *arg)
+@@ -98,4 +110,12 @@ static int do_get_info_legacy(void __user *arg)
      if (ksu_late_loaded) {
          cmd.flags |= KSU_GET_INFO_FLAG_LATE_LOAD;
      }
-+#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
++#if defined(CONFIG_KSU_SUSFS)
++    /* kernel/Kbuild does not build hook/syscall_hook_manager.o with SUSFS: inline hooks */
++    cmd.flags |= KSU_GET_INFO_FLAG_HOOK_SUSFS_INLINE | KSU_GET_INFO_FLAG_HOOK_READY;
++#elif defined(CONFIG_KPROBES) && defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
 +    cmd.flags |= KSU_GET_INFO_FLAG_HOOK_TRACEPOINT;
 +    if (ksu_syscall_hook_manager_ready())
 +        cmd.flags |= KSU_GET_INFO_FLAG_HOOK_READY;
 +#endif
      cmd.features = KSU_FEATURE_MAX;
-@@ -355,8 +357,11 @@ static int do_uid_should_umount(void __user *arg)
+@@ -355,8 +363,11 @@ static int do_uid_should_umount(void __user *arg)
  static int do_get_manager_appid(void __user *arg)
  {
      struct ksu_get_manager_appid_cmd cmd;
@@ -1613,7 +1620,7 @@ index 9f0bb00..c57e156 100644
  
      if (copy_to_user(arg, &cmd, sizeof(cmd))) {
          pr_err("get_manager_appid: copy_to_user failed\n");
-@@ -737,15 +742,20 @@ static int add_try_umount(void __user *arg)
+@@ -737,15 +748,20 @@ static int add_try_umount(void __user *arg)
      return 0;
  }
  
@@ -1639,7 +1646,7 @@ index 9f0bb00..c57e156 100644
  
      if (copy_to_user(arg, &cmd, sizeof(cmd))) {
          pr_err("get_hook_mode: copy_to_user failed\n");
-@@ -905,7 +915,407 @@ out:
+@@ -905,7 +921,407 @@ out:
  }
  
  // IOCTL handlers mapping table
@@ -2048,7 +2055,7 @@ index 9f0bb00..c57e156 100644
  static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
      {
          .cmd = KSU_IOCTL_GRANT_ROOT,
-@@ -1089,6 +1499,74 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
+@@ -1089,6 +1505,74 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
          .handler = do_get_version_tag,
          .perm_check = manager_or_root
      },
